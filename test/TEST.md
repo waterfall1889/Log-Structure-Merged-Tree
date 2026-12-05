@@ -46,6 +46,8 @@ Memcheck 使用 `--leak-check=full`，发现泄漏时退出码为 1。需要线�
 | --- | --- | --- | --- |
 | SkipList | `src/skiplist` | `test/RAII_Check/skiplist_raii_check.cpp` | `test/Modular_Test/skiplist_test.cpp`：功能 + 内存 |
 | MemTable | `src/memTable` | `test/RAII_Check/memtable_raii_check.cpp` | `test/Modular_Test/memtable_test.cpp`：功能 + 内存 + 锁 |
+| LsmStorageState | `src/lsmStorageEngine/lsmStorageState.h` | `test/RAII_Check/lsm_storage_state_raii_check.cpp` | `test/Modular_Test/lsm_storage_state_test.cpp`：功能 + 内存 |
+| LsmStorageInner | `src/lsmStorageEngine/lsmStorageInner.h`、`lsmStorageInner.cpp` | `test/RAII_Check/lsm_storage_inner_raii_check.cpp` | `test/Modular_Test/lsm_storage_inner_test.cpp`：功能 + 内存 + 锁 |
 
 ## 新增模块
 

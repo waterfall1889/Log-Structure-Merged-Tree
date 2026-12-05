@@ -11,10 +11,17 @@ set(FORMAT_FILES
     ${SOURCE_DIR}/src/skiplist/skiplist.cpp
     ${SOURCE_DIR}/src/memTable/memTable.h
     ${SOURCE_DIR}/src/memTable/memTable.cpp
+    ${SOURCE_DIR}/src/lsmStorageEngine/lsmStorageState.h
+    ${SOURCE_DIR}/src/lsmStorageEngine/lsmStorageInner.h
+    ${SOURCE_DIR}/src/lsmStorageEngine/lsmStorageInner.cpp
     ${SOURCE_DIR}/test/RAII_Check/skiplist_raii_check.cpp
     ${SOURCE_DIR}/test/RAII_Check/memtable_raii_check.cpp
+    ${SOURCE_DIR}/test/RAII_Check/lsm_storage_state_raii_check.cpp
+    ${SOURCE_DIR}/test/RAII_Check/lsm_storage_inner_raii_check.cpp
     ${SOURCE_DIR}/test/Modular_Test/skiplist_test.cpp
     ${SOURCE_DIR}/test/Modular_Test/memtable_test.cpp
+    ${SOURCE_DIR}/test/Modular_Test/lsm_storage_state_test.cpp
+    ${SOURCE_DIR}/test/Modular_Test/lsm_storage_inner_test.cpp
 )
 
 execute_process(

@@ -2,12 +2,14 @@
 # SkipList 拥有 head、tail，以及 insert 分配的数据节点。
 # SkipListNode::forward 只保存后继，不拥有节点，不在这里改成智能指针。
 # MemTable 拥有其中的 SkipList，mutex 只保护这张表。
+# LsmStorageState 用 unique_ptr 拥有当前这张 MemTable。
+# LsmStorageInner 用 unique_ptr 拥有 LsmStorageState，shared_mutex 保护当前是哪一张表。
 Checks: >-
   -*,
   clang-analyzer-cplusplus.NewDelete,
   clang-analyzer-cplusplus.NewDeleteLeaks,
   cppcoreguidelines-special-member-functions,
   cppcoreguidelines-owning-memory
-HeaderFilterRegex: (skiplist|memTable)\.(h|cpp)$
+HeaderFilterRegex: (skiplist|memTable|lsmStorageInner)\.(h|cpp)$|lsmStorageState\.h$
 FormatStyle: none
 WarningsAsErrors: ''
