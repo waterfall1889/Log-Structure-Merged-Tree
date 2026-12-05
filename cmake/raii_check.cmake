@@ -6,12 +6,20 @@ if(NOT SOURCE_DIR OR NOT BINARY_DIR)
     message(FATAL_ERROR "SOURCE_DIR 或 BINARY_DIR 未设置")
 endif()
 
-execute_process(
-    COMMAND ${CLANG_TIDY} -p ${BINARY_DIR}
-            ${SOURCE_DIR}/test/RAII_Check/skiplist_raii_check.cpp
-    RESULT_VARIABLE TIDY_RESULT
-)
+set(TIDY_FAILED FALSE)
+foreach(TIDY_FILE
+        ${SOURCE_DIR}/test/RAII_Check/skiplist_raii_check.cpp
+        ${SOURCE_DIR}/test/RAII_Check/memtable_raii_check.cpp)
+    execute_process(
+        COMMAND ${CLANG_TIDY} -p ${BINARY_DIR} ${TIDY_FILE}
+        RESULT_VARIABLE TIDY_RESULT
+    )
+    if(NOT TIDY_RESULT EQUAL 0)
+        message(STATUS "RAII 审查未通过: ${TIDY_FILE}")
+        set(TIDY_FAILED TRUE)
+    endif()
+endforeach()
 
-if(NOT TIDY_RESULT EQUAL 0)
+if(TIDY_FAILED)
     message(FATAL_ERROR "RAII 审查未通过")
 endif()

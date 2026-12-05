@@ -6,10 +6,19 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
 set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 
+find_package(Threads REQUIRED)
+
 # 只为 RAII 审查提供一个可编译的实例，不进入默认构建。
 add_library(skiplist_raii_check OBJECT test/RAII_Check/skiplist_raii_check.cpp)
 target_include_directories(skiplist_raii_check PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src/skiplist)
 set_target_properties(skiplist_raii_check PROPERTIES EXCLUDE_FROM_ALL TRUE)
+
+add_library(memtable_raii_check OBJECT test/RAII_Check/memtable_raii_check.cpp)
+target_include_directories(memtable_raii_check PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR}/src
+    ${CMAKE_CURRENT_SOURCE_DIR}/src/skiplist
+)
+set_target_properties(memtable_raii_check PROPERTIES EXCLUDE_FROM_ALL TRUE)
 
 # 模块测试：ASan/UBSan 与 Valgrind 必须使用不同的二进制，二者不能同时加载。
 add_executable(skiplist_modular_test test/Modular_Test/skiplist_test.cpp)
@@ -25,16 +34,42 @@ add_executable(skiplist_modular_test_memcheck test/Modular_Test/skiplist_test.cp
 target_include_directories(skiplist_modular_test_memcheck PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src/skiplist)
 target_compile_options(skiplist_modular_test_memcheck PRIVATE -g -O1 -fno-omit-frame-pointer)
 
+function(add_memtable_modular_test target_name)
+    add_executable(${target_name} test/Modular_Test/memtable_test.cpp)
+    target_include_directories(${target_name} PRIVATE
+        ${CMAKE_CURRENT_SOURCE_DIR}/src
+        ${CMAKE_CURRENT_SOURCE_DIR}/src/skiplist
+    )
+    target_link_libraries(${target_name} PRIVATE Threads::Threads)
+endfunction()
+
+add_memtable_modular_test(memtable_modular_test)
+target_compile_options(memtable_modular_test PRIVATE
+    -fsanitize=address,undefined
+    -fno-omit-frame-pointer
+    -g
+)
+target_link_options(memtable_modular_test PRIVATE -fsanitize=address,undefined)
+
+add_memtable_modular_test(memtable_modular_test_memcheck)
+target_compile_options(memtable_modular_test_memcheck PRIVATE -g -O1 -fno-omit-frame-pointer)
+
 find_program(VALGRIND_EXE NAMES valgrind)
 
 add_custom_target(modular-test
     COMMAND ${CMAKE_COMMAND}
         -DTEST_SANITIZER=$<TARGET_FILE:skiplist_modular_test>
         -DTEST_MEMCHECK=$<TARGET_FILE:skiplist_modular_test_memcheck>
+        -DTEST_SANITIZER_2=$<TARGET_FILE:memtable_modular_test>
+        -DTEST_MEMCHECK_2=$<TARGET_FILE:memtable_modular_test_memcheck>
         -DVALGRIND=${VALGRIND_EXE}
         -P ${CMAKE_SOURCE_DIR}/cmake/modular_test.cmake
-    DEPENDS skiplist_modular_test skiplist_modular_test_memcheck
-    COMMENT "模块测试：ASan + UBSan + Valgrind Memcheck"
+    DEPENDS
+        skiplist_modular_test
+        skiplist_modular_test_memcheck
+        memtable_modular_test
+        memtable_modular_test_memcheck
+    COMMENT "模块测试：功能 + ASan/UBSan + Valgrind Memcheck + 锁"
     VERBATIM
 )
 
@@ -56,7 +91,7 @@ add_custom_target(raii-check
         -DSOURCE_DIR=${CMAKE_SOURCE_DIR}
         -DBINARY_DIR=${CMAKE_BINARY_DIR}
         -P ${CMAKE_SOURCE_DIR}/cmake/raii_check.cmake
-    DEPENDS skiplist_raii_check
+    DEPENDS skiplist_raii_check memtable_raii_check
     COMMENT "RAII 审查"
     VERBATIM
 )

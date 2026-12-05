@@ -9,8 +9,12 @@ endif()
 set(FORMAT_FILES
     ${SOURCE_DIR}/src/skiplist/skiplist.h
     ${SOURCE_DIR}/src/skiplist/skiplist.cpp
+    ${SOURCE_DIR}/src/memTable/memTable.h
+    ${SOURCE_DIR}/src/memTable/memTable.cpp
     ${SOURCE_DIR}/test/RAII_Check/skiplist_raii_check.cpp
+    ${SOURCE_DIR}/test/RAII_Check/memtable_raii_check.cpp
     ${SOURCE_DIR}/test/Modular_Test/skiplist_test.cpp
+    ${SOURCE_DIR}/test/Modular_Test/memtable_test.cpp
 )
 
 execute_process(
