@@ -1,0 +1,12 @@
+# RAII 审查。
+# SkipList 拥有 head、tail，以及 insert 分配的数据节点。
+# SkipListNode::forward 只保存后继，不拥有节点，不在这里改成智能指针。
+Checks: >-
+  -*,
+  clang-analyzer-cplusplus.NewDelete,
+  clang-analyzer-cplusplus.NewDeleteLeaks,
+  cppcoreguidelines-special-member-functions,
+  cppcoreguidelines-owning-memory
+HeaderFilterRegex: skiplist\.(h|cpp)$
+FormatStyle: none
+WarningsAsErrors: ''

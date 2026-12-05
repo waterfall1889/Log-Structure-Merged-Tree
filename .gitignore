@@ -1,0 +1,23 @@
+# CMake 构建目录，以及在源码目录内直接配置时留下的文件
+/build/
+/CMakeCache.txt
+/CMakeFiles/
+/cmake_install.cmake
+/Makefile
+/compile_commands.json
+
+# 编译产物
+*.o
+*.obj
+*.a
+*.so
+*.d
+
+# ASan / Valgrind 输出
+vgcore.*
+*.valgrind.log
+
+# 编辑器临时文件
+.cache/
+*.swp
+*~
