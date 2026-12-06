@@ -6,8 +6,10 @@
 
 #include "memTable/memTable.h"
 
+#include <vector>
 #include <cstddef>
 #include <memory>
+#include <utility>
 
 template <typename KeyTemplate, typename ValueTemplate> class LsmStorageState {
   public:
@@ -28,14 +30,25 @@ template <typename KeyTemplate, typename ValueTemplate> class LsmStorageState {
     // 当前可写表。调用方必须已持有保护本状态的锁。
     MemTable<KeyTemplate, ValueTemplate>& mutableMemtable();
 
+    // 获取当前的immutable memTables，容器存储全体immutable memTables的指针。等待flush到磁盘。
+    std::vector<std::unique_ptr<MemTable<KeyTemplate, ValueTemplate>>>& getImmutableMemtables();
+
+    // 冻结当前的mutable memTable，创建新的mutable memTable，并将其添加到immutable memTables中。
+    void freezeAndBuildNewMutableMemtable();
+
   private:
     std::size_t memtableId;
+    // 唯一一个可写memTable的指针。
     std::unique_ptr<MemTable<KeyTemplate, ValueTemplate>> memtable;
+
+    // 当前的immutable memTables，容器存储全体immutable memTables的指针。等待flush到磁盘。
+    std::vector<std::unique_ptr<MemTable<KeyTemplate, ValueTemplate>>> immutableMemtables;
 };
 
 template <typename KeyTemplate, typename ValueTemplate>
 LsmStorageState<KeyTemplate, ValueTemplate>::LsmStorageState()
-    : memtableId(0), memtable(std::make_unique<MemTable<KeyTemplate, ValueTemplate>>()) {}
+    : memtableId(0), memtable(std::make_unique<MemTable<KeyTemplate, ValueTemplate>>()),
+      immutableMemtables() {}
 
 template <typename KeyTemplate, typename ValueTemplate>
 LsmStorageState<KeyTemplate, ValueTemplate>::~LsmStorageState() {}
@@ -49,4 +62,19 @@ template <typename KeyTemplate, typename ValueTemplate>
 MemTable<KeyTemplate, ValueTemplate>&
 LsmStorageState<KeyTemplate, ValueTemplate>::mutableMemtable() {
     return *memtable;
+}
+
+template <typename KeyTemplate, typename ValueTemplate>
+std::vector<std::unique_ptr<MemTable<KeyTemplate, ValueTemplate>>>&
+LsmStorageState<KeyTemplate, ValueTemplate>::getImmutableMemtables() {
+    return immutableMemtables;
+}
+
+template <typename KeyTemplate, typename ValueTemplate>
+void LsmStorageState<KeyTemplate, ValueTemplate>::freezeAndBuildNewMutableMemtable() {
+    // 冻结当前的mutable memTable，创建新的mutable memTable，并将其添加到immutable memTables中。
+    immutableMemtables.insert(immutableMemtables.begin(), std::move(memtable));
+    memtable = std::make_unique<MemTable<KeyTemplate, ValueTemplate>>();
+    // ID更新
+    memtableId++;
 }

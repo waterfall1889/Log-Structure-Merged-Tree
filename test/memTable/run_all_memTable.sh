@@ -4,7 +4,7 @@
 # 配置失败则停止，因为后面的目标都依赖 build/。
 set -uo pipefail
 
-root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 build_dir="${root}/build"
 
 # format-check：clang-format 只检查、不改写。

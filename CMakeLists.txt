@@ -9,25 +9,25 @@ set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 find_package(Threads REQUIRED)
 
 # 只为 RAII 审查提供一个可编译的实例，不进入默认构建。
-add_library(skiplist_raii_check OBJECT test/RAII_Check/skiplist_raii_check.cpp)
+add_library(skiplist_raii_check OBJECT test/memTable/RAII_Check/skiplist_raii_check.cpp)
 target_include_directories(skiplist_raii_check PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src/skiplist)
 set_target_properties(skiplist_raii_check PROPERTIES EXCLUDE_FROM_ALL TRUE)
 
-add_library(memtable_raii_check OBJECT test/RAII_Check/memtable_raii_check.cpp)
+add_library(memtable_raii_check OBJECT test/memTable/RAII_Check/memtable_raii_check.cpp)
 target_include_directories(memtable_raii_check PRIVATE
     ${CMAKE_CURRENT_SOURCE_DIR}/src
     ${CMAKE_CURRENT_SOURCE_DIR}/src/skiplist
 )
 set_target_properties(memtable_raii_check PROPERTIES EXCLUDE_FROM_ALL TRUE)
 
-add_library(lsm_storage_state_raii_check OBJECT test/RAII_Check/lsm_storage_state_raii_check.cpp)
+add_library(lsm_storage_state_raii_check OBJECT test/memTable/RAII_Check/lsm_storage_state_raii_check.cpp)
 target_include_directories(lsm_storage_state_raii_check PRIVATE
     ${CMAKE_CURRENT_SOURCE_DIR}/src
     ${CMAKE_CURRENT_SOURCE_DIR}/src/skiplist
 )
 set_target_properties(lsm_storage_state_raii_check PROPERTIES EXCLUDE_FROM_ALL TRUE)
 
-add_library(lsm_storage_inner_raii_check OBJECT test/RAII_Check/lsm_storage_inner_raii_check.cpp)
+add_library(lsm_storage_inner_raii_check OBJECT test/memTable/RAII_Check/lsm_storage_inner_raii_check.cpp)
 target_include_directories(lsm_storage_inner_raii_check PRIVATE
     ${CMAKE_CURRENT_SOURCE_DIR}/src
     ${CMAKE_CURRENT_SOURCE_DIR}/src/skiplist
@@ -35,7 +35,7 @@ target_include_directories(lsm_storage_inner_raii_check PRIVATE
 set_target_properties(lsm_storage_inner_raii_check PROPERTIES EXCLUDE_FROM_ALL TRUE)
 
 # 模块测试：ASan/UBSan 与 Valgrind 必须使用不同的二进制，二者不能同时加载。
-add_executable(skiplist_modular_test test/Modular_Test/skiplist_test.cpp)
+add_executable(skiplist_modular_test test/memTable/Modular_Test/skiplist_test.cpp)
 target_include_directories(skiplist_modular_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src/skiplist)
 target_compile_options(skiplist_modular_test PRIVATE
     -fsanitize=address,undefined
@@ -44,12 +44,12 @@ target_compile_options(skiplist_modular_test PRIVATE
 )
 target_link_options(skiplist_modular_test PRIVATE -fsanitize=address,undefined)
 
-add_executable(skiplist_modular_test_memcheck test/Modular_Test/skiplist_test.cpp)
+add_executable(skiplist_modular_test_memcheck test/memTable/Modular_Test/skiplist_test.cpp)
 target_include_directories(skiplist_modular_test_memcheck PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src/skiplist)
 target_compile_options(skiplist_modular_test_memcheck PRIVATE -g -O1 -fno-omit-frame-pointer)
 
 function(add_memtable_modular_test target_name)
-    add_executable(${target_name} test/Modular_Test/memtable_test.cpp)
+    add_executable(${target_name} test/memTable/Modular_Test/memtable_test.cpp)
     target_include_directories(${target_name} PRIVATE
         ${CMAKE_CURRENT_SOURCE_DIR}/src
         ${CMAKE_CURRENT_SOURCE_DIR}/src/skiplist
@@ -69,7 +69,7 @@ add_memtable_modular_test(memtable_modular_test_memcheck)
 target_compile_options(memtable_modular_test_memcheck PRIVATE -g -O1 -fno-omit-frame-pointer)
 
 function(add_lsm_storage_state_modular_test target_name)
-    add_executable(${target_name} test/Modular_Test/lsm_storage_state_test.cpp)
+    add_executable(${target_name} test/memTable/Modular_Test/lsm_storage_state_test.cpp)
     target_include_directories(${target_name} PRIVATE
         ${CMAKE_CURRENT_SOURCE_DIR}/src
         ${CMAKE_CURRENT_SOURCE_DIR}/src/skiplist
@@ -88,7 +88,7 @@ add_lsm_storage_state_modular_test(lsm_storage_state_modular_test_memcheck)
 target_compile_options(lsm_storage_state_modular_test_memcheck PRIVATE -g -O1 -fno-omit-frame-pointer)
 
 function(add_lsm_storage_inner_modular_test target_name)
-    add_executable(${target_name} test/Modular_Test/lsm_storage_inner_test.cpp)
+    add_executable(${target_name} test/memTable/Modular_Test/lsm_storage_inner_test.cpp)
     target_include_directories(${target_name} PRIVATE
         ${CMAKE_CURRENT_SOURCE_DIR}/src
         ${CMAKE_CURRENT_SOURCE_DIR}/src/skiplist
@@ -107,6 +107,26 @@ target_link_options(lsm_storage_inner_modular_test PRIVATE -fsanitize=address,un
 add_lsm_storage_inner_modular_test(lsm_storage_inner_modular_test_memcheck)
 target_compile_options(lsm_storage_inner_modular_test_memcheck PRIVATE -g -O1 -fno-omit-frame-pointer)
 
+function(add_freeze_modular_test target_name)
+    add_executable(${target_name} test/freeze/freeze_test.cpp)
+    target_include_directories(${target_name} PRIVATE
+        ${CMAKE_CURRENT_SOURCE_DIR}/src
+        ${CMAKE_CURRENT_SOURCE_DIR}/src/skiplist
+    )
+    target_link_libraries(${target_name} PRIVATE Threads::Threads)
+endfunction()
+
+add_freeze_modular_test(freeze_modular_test)
+target_compile_options(freeze_modular_test PRIVATE
+    -fsanitize=address,undefined
+    -fno-omit-frame-pointer
+    -g
+)
+target_link_options(freeze_modular_test PRIVATE -fsanitize=address,undefined)
+
+add_freeze_modular_test(freeze_modular_test_memcheck)
+target_compile_options(freeze_modular_test_memcheck PRIVATE -g -O1 -fno-omit-frame-pointer)
+
 find_program(VALGRIND_EXE NAMES valgrind)
 
 add_custom_target(modular-test
@@ -119,6 +139,8 @@ add_custom_target(modular-test
         -DTEST_MEMCHECK_3=$<TARGET_FILE:lsm_storage_state_modular_test_memcheck>
         -DTEST_SANITIZER_4=$<TARGET_FILE:lsm_storage_inner_modular_test>
         -DTEST_MEMCHECK_4=$<TARGET_FILE:lsm_storage_inner_modular_test_memcheck>
+        -DTEST_SANITIZER_5=$<TARGET_FILE:freeze_modular_test>
+        -DTEST_MEMCHECK_5=$<TARGET_FILE:freeze_modular_test_memcheck>
         -DVALGRIND=${VALGRIND_EXE}
         -P ${CMAKE_SOURCE_DIR}/cmake/modular_test.cmake
     DEPENDS
@@ -130,6 +152,8 @@ add_custom_target(modular-test
         lsm_storage_state_modular_test_memcheck
         lsm_storage_inner_modular_test
         lsm_storage_inner_modular_test_memcheck
+        freeze_modular_test
+        freeze_modular_test_memcheck
     COMMENT "模块测试：功能 + ASan/UBSan + Valgrind Memcheck + 锁"
     VERBATIM
 )

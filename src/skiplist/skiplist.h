@@ -12,6 +12,11 @@ template <typename KeyTemplate, typename ValueTemplate> struct SkipListNode {
     KeyTemplate key;
     ValueTemplate value;
 
+    // Maximum size of the Key and Value.
+    // Key 的最大大小限定 4 KB，Value 的最大大小限定 1 MB。
+    static const std::size_t MAX_KEY_SIZE = 4 * 1024;          // 4KB
+    static const std::size_t MAX_VALUE_SIZE = 1 * 1024 * 1024; // 1MB
+
     // The List of next node, starting from Level 0.
     // forward[0] represents next node on Level 0.
     // forward[1] represents next node on Level 1.

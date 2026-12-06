@@ -8,10 +8,13 @@
 #pragma once
 
 #include "skiplist/skiplist.h"
+
 #include <mutex>
 #include <optional>
-#include <vector>
+#include <string>
+#include <type_traits>
 #include <utility>
+#include <vector>
 
 // The entry of the MemTable.
 // MemTable的条目。构成上是一个值和是否是tombstone标志位。true表示是tombstone，false表示是正常值。
@@ -26,6 +29,12 @@ template <typename ValueTemplate> struct MemTableEntry {
 
 template <typename KeyTemplate, typename ValueTemplate> class MemTable {
   public:
+    // Maximum number of entries in the MemTable.
+    // MemTable的最大尺寸 2MB
+    // 这个大小不包括tail和head节点，只是实际上存储的内容的大小。
+    // 不计算任何 forward 指针占用的空间，我们只计算 Key 的空间占用 + Value 的空间占用
+    static const std::size_t MAX_SIZE = 2 * 1024 * 1024;
+
     // Constructor of MemTable.
     // 初始化跳表和锁。
     MemTable();
@@ -59,6 +68,10 @@ template <typename KeyTemplate, typename ValueTemplate> class MemTable {
     void scan(const KeyTemplate& startKey, const KeyTemplate& endKey,
               std::vector<std::pair<KeyTemplate, MemTableEntry<ValueTemplate>>>& results);
 
+    // Get the capacity of the MemTable.
+    // 获取MemTable的容量。
+    std::size_t approximate_size();
+
   private:
     // The skip list of the MemTable.
     // MemTable的跳表。
@@ -67,4 +80,23 @@ template <typename KeyTemplate, typename ValueTemplate> class MemTable {
     // The mutex of the MemTable.
     // MemTable的锁。
     std::mutex mutex;
+
+    // Size of the MemTable.
+    // 当前的memTable的容量大小
+    std::size_t capacity;
 };
+
+// 写一个工具函数 getSize() 用这个函数判断Key 或者 Value的大小。
+// 只支持 int、unsigned、float、double 和 std::string。数字按 sizeof，字符串按字符数。
+template <typename Template> std::size_t getSize(const Template& item) {
+    if constexpr (std::is_same_v<Template, std::string>) {
+        return item.size();
+    } else if constexpr (std::is_same_v<Template, int> || std::is_same_v<Template, unsigned> ||
+                         std::is_same_v<Template, float> || std::is_same_v<Template, double>) {
+        return sizeof(item);
+    } else {
+        static_assert(sizeof(Template) == 0,
+                      "key and value only support int, unsigned, float, double, and std::string");
+        return 0;
+    }
+}
