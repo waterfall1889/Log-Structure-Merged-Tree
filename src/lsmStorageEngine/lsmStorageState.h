@@ -33,8 +33,9 @@ template <typename KeyTemplate, typename ValueTemplate> class LsmStorageState {
     // 获取当前的immutable memTables，容器存储全体immutable memTables的指针。等待flush到磁盘。
     std::vector<std::unique_ptr<MemTable<KeyTemplate, ValueTemplate>>>& getImmutableMemtables();
 
-    // 冻结当前的mutable memTable，创建新的mutable memTable，并将其添加到immutable memTables中。
-    void freezeAndBuildNewMutableMemtable();
+    // 冻结当前表。新表由调用方在锁外造好，这里只替换指针。
+    void freezeAndBuildNewMutableMemtable(
+        std::unique_ptr<MemTable<KeyTemplate, ValueTemplate>> newMemtable);
 
   private:
     std::size_t memtableId;
@@ -71,10 +72,10 @@ LsmStorageState<KeyTemplate, ValueTemplate>::getImmutableMemtables() {
 }
 
 template <typename KeyTemplate, typename ValueTemplate>
-void LsmStorageState<KeyTemplate, ValueTemplate>::freezeAndBuildNewMutableMemtable() {
-    // 冻结当前的mutable memTable，创建新的mutable memTable，并将其添加到immutable memTables中。
+void LsmStorageState<KeyTemplate, ValueTemplate>::freezeAndBuildNewMutableMemtable(
+    std::unique_ptr<MemTable<KeyTemplate, ValueTemplate>> newMemtable) {
+    // 调用方已经造好新表。这里只把旧表放到冻结列表开头，并换上新表。
     immutableMemtables.insert(immutableMemtables.begin(), std::move(memtable));
-    memtable = std::make_unique<MemTable<KeyTemplate, ValueTemplate>>();
-    // ID更新
+    memtable = std::move(newMemtable);
     memtableId++;
 }

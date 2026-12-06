@@ -127,6 +127,15 @@ target_link_options(freeze_modular_test PRIVATE -fsanitize=address,undefined)
 add_freeze_modular_test(freeze_modular_test_memcheck)
 target_compile_options(freeze_modular_test_memcheck PRIVATE -g -O1 -fno-omit-frame-pointer)
 
+add_freeze_modular_test(freeze_modular_test_tsan)
+target_compile_options(freeze_modular_test_tsan PRIVATE
+    -fsanitize=thread
+    -fno-omit-frame-pointer
+    -g
+    -O1
+)
+target_link_options(freeze_modular_test_tsan PRIVATE -fsanitize=thread)
+
 find_program(VALGRIND_EXE NAMES valgrind)
 
 add_custom_target(modular-test

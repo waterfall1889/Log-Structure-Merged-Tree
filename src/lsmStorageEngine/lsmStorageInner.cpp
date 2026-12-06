@@ -27,9 +27,10 @@ void LsmStorageInner<KeyTemplate, ValueTemplate>::put(const KeyTemplate& key,
         return; // 自动释放共享锁
     }
 
-    // 若超过MAX_SIZE，则需要请求冻结mutable memTable
-    // 先放出共享锁，然后要求独占锁
+    // 若超过MAX_SIZE，则需要请求冻结mutable memTable。
+    // 先放开共享锁，在锁外造好新表，再拿独占锁。
     lock.unlock();
+    auto newMemtable = std::make_unique<MemTable<KeyTemplate, ValueTemplate>>();
     std::unique_lock<std::shared_mutex> exclusiveLock(state_shared_mutex);
 
     // 二次检查现在的mutable MemTable，避免不必要的额外冻结
@@ -39,8 +40,8 @@ void LsmStorageInner<KeyTemplate, ValueTemplate>::put(const KeyTemplate& key,
         return;
     }
 
-    // 冻结当前的mutable memTable，创建新的mutable memTable，并将其添加到immutable memTables中。
-    this->state->freezeAndBuildNewMutableMemtable();
+    // 独占锁里只换指针。新表没有装上时，随本函数结束销毁。
+    this->state->freezeAndBuildNewMutableMemtable(std::move(newMemtable));
 }
 
 template <typename KeyTemplate, typename ValueTemplate>
@@ -56,9 +57,10 @@ void LsmStorageInner<KeyTemplate, ValueTemplate>::remove(const KeyTemplate& key)
         return; // 自动释放共享锁
     }
 
-    // 若超过MAX_SIZE，则需要请求冻结mutable memTable
-    // 先放出共享锁，然后要求独占锁
+    // 若超过MAX_SIZE，则需要请求冻结mutable memTable。
+    // 先放开共享锁，在锁外造好新表，再拿独占锁。
     lock.unlock();
+    auto newMemtable = std::make_unique<MemTable<KeyTemplate, ValueTemplate>>();
     std::unique_lock<std::shared_mutex> exclusiveLock(state_shared_mutex);
 
     // 二次检查现在的mutable MemTable，避免不必要的额外冻结
@@ -68,8 +70,8 @@ void LsmStorageInner<KeyTemplate, ValueTemplate>::remove(const KeyTemplate& key)
         return;
     }
 
-    // 冻结当前的mutable memTable，创建新的mutable memTable，并将其添加到immutable memTables中。
-    this->state->freezeAndBuildNewMutableMemtable();
+    // 独占锁里只换指针。新表没有装上时，随本函数结束销毁。
+    this->state->freezeAndBuildNewMutableMemtable(std::move(newMemtable));
 }
 
 template <typename KeyTemplate, typename ValueTemplate>
@@ -77,5 +79,22 @@ std::optional<MemTableEntry<ValueTemplate>>
 LsmStorageInner<KeyTemplate, ValueTemplate>::get(const KeyTemplate& key) {
     // 查询不换表，拿共享锁。墓碑原样返回，由调用方查看 isTombstone。
     std::shared_lock<std::shared_mutex> lock(state_shared_mutex);
-    return mutableMemtable().get(key);
+
+    // 从mutable memTable中查询
+    auto result = mutableMemtable().get(key);
+    if (result.has_value()) {
+        return result;
+    }
+
+    // 从新到旧查冻结表。共享锁一直拿着，避免换表改掉这份列表。
+    // 每张表的 get 自己加锁并在返回前放开，这里不同时拿两张表的锁。
+    for (auto& immutableMemtable : state->getImmutableMemtables()) {
+        result = immutableMemtable->get(key);
+        if (result.has_value()) {
+            return result;
+        }
+    }
+
+    // 如果都没有找到，返回空
+    return std::nullopt;
 }
