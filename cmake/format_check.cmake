@@ -11,6 +11,7 @@ set(FORMAT_FILES
     ${SOURCE_DIR}/src/skiplist/skiplist.cpp
     ${SOURCE_DIR}/src/memTable/memTable.h
     ${SOURCE_DIR}/src/memTable/memTable.cpp
+    ${SOURCE_DIR}/src/memTable/memTableIterator.h
     ${SOURCE_DIR}/src/lsmStorageEngine/lsmStorageState.h
     ${SOURCE_DIR}/src/lsmStorageEngine/lsmStorageInner.h
     ${SOURCE_DIR}/src/lsmStorageEngine/lsmStorageInner.cpp
@@ -23,6 +24,8 @@ set(FORMAT_FILES
     ${SOURCE_DIR}/test/memTable/Modular_Test/lsm_storage_state_test.cpp
     ${SOURCE_DIR}/test/memTable/Modular_Test/lsm_storage_inner_test.cpp
     ${SOURCE_DIR}/test/freeze/freeze_test.cpp
+    ${SOURCE_DIR}/test/memTableIterator/memtable_iterator_test.cpp
+    ${SOURCE_DIR}/test/memTableIterator/memtable_iterator_raii_check.cpp
 )
 
 execute_process(

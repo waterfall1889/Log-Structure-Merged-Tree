@@ -8,6 +8,7 @@
 #pragma once
 
 #include "skiplist/skiplist.h"
+#include "memTableIterator.h"
 
 #include <mutex>
 #include <optional>

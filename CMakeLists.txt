@@ -34,6 +34,14 @@ target_include_directories(lsm_storage_inner_raii_check PRIVATE
 )
 set_target_properties(lsm_storage_inner_raii_check PROPERTIES EXCLUDE_FROM_ALL TRUE)
 
+add_library(memtable_iterator_raii_check OBJECT
+    test/memTableIterator/memtable_iterator_raii_check.cpp)
+target_include_directories(memtable_iterator_raii_check PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR}/src
+    ${CMAKE_CURRENT_SOURCE_DIR}/src/skiplist
+)
+set_target_properties(memtable_iterator_raii_check PROPERTIES EXCLUDE_FROM_ALL TRUE)
+
 # 模块测试：ASan/UBSan 与 Valgrind 必须使用不同的二进制，二者不能同时加载。
 add_executable(skiplist_modular_test test/memTable/Modular_Test/skiplist_test.cpp)
 target_include_directories(skiplist_modular_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src/skiplist)
@@ -136,6 +144,35 @@ target_compile_options(freeze_modular_test_tsan PRIVATE
 )
 target_link_options(freeze_modular_test_tsan PRIVATE -fsanitize=thread)
 
+function(add_memtable_iterator_modular_test target_name)
+    add_executable(${target_name} test/memTableIterator/memtable_iterator_test.cpp)
+    target_include_directories(${target_name} PRIVATE
+        ${CMAKE_CURRENT_SOURCE_DIR}/src
+        ${CMAKE_CURRENT_SOURCE_DIR}/src/skiplist
+    )
+    target_link_libraries(${target_name} PRIVATE Threads::Threads)
+endfunction()
+
+add_memtable_iterator_modular_test(memtable_iterator_modular_test)
+target_compile_options(memtable_iterator_modular_test PRIVATE
+    -fsanitize=address,undefined
+    -fno-omit-frame-pointer
+    -g
+)
+target_link_options(memtable_iterator_modular_test PRIVATE -fsanitize=address,undefined)
+
+add_memtable_iterator_modular_test(memtable_iterator_modular_test_memcheck)
+target_compile_options(memtable_iterator_modular_test_memcheck PRIVATE -g -O1 -fno-omit-frame-pointer)
+
+add_memtable_iterator_modular_test(memtable_iterator_modular_test_tsan)
+target_compile_options(memtable_iterator_modular_test_tsan PRIVATE
+    -fsanitize=thread
+    -fno-omit-frame-pointer
+    -g
+    -O1
+)
+target_link_options(memtable_iterator_modular_test_tsan PRIVATE -fsanitize=thread)
+
 find_program(VALGRIND_EXE NAMES valgrind)
 
 add_custom_target(modular-test
@@ -150,6 +187,8 @@ add_custom_target(modular-test
         -DTEST_MEMCHECK_4=$<TARGET_FILE:lsm_storage_inner_modular_test_memcheck>
         -DTEST_SANITIZER_5=$<TARGET_FILE:freeze_modular_test>
         -DTEST_MEMCHECK_5=$<TARGET_FILE:freeze_modular_test_memcheck>
+        -DTEST_SANITIZER_6=$<TARGET_FILE:memtable_iterator_modular_test>
+        -DTEST_MEMCHECK_6=$<TARGET_FILE:memtable_iterator_modular_test_memcheck>
         -DVALGRIND=${VALGRIND_EXE}
         -P ${CMAKE_SOURCE_DIR}/cmake/modular_test.cmake
     DEPENDS
@@ -163,6 +202,8 @@ add_custom_target(modular-test
         lsm_storage_inner_modular_test_memcheck
         freeze_modular_test
         freeze_modular_test_memcheck
+        memtable_iterator_modular_test
+        memtable_iterator_modular_test_memcheck
     COMMENT "模块测试：功能 + ASan/UBSan + Valgrind Memcheck + 锁"
     VERBATIM
 )
@@ -185,7 +226,7 @@ add_custom_target(raii-check
         -DSOURCE_DIR=${CMAKE_SOURCE_DIR}
         -DBINARY_DIR=${CMAKE_BINARY_DIR}
         -P ${CMAKE_SOURCE_DIR}/cmake/raii_check.cmake
-    DEPENDS skiplist_raii_check memtable_raii_check lsm_storage_state_raii_check lsm_storage_inner_raii_check
+    DEPENDS skiplist_raii_check memtable_raii_check lsm_storage_state_raii_check lsm_storage_inner_raii_check memtable_iterator_raii_check
     COMMENT "RAII 审查"
     VERBATIM
 )
