@@ -2,6 +2,7 @@
 #include "memTable/memTable.cpp"
 
 #include <atomic>
+#include <cstddef>
 #include <cstdlib>
 #include <iostream>
 #include <stdexcept>
@@ -9,6 +10,13 @@
 #include <thread>
 #include <utility>
 #include <vector>
+
+struct MemTableIteratorIndex {
+    template <typename KeyTemplate, typename ValueTemplate>
+    static std::size_t get(const MemTableIterator<KeyTemplate, ValueTemplate>& iter) {
+        return iter.current_index;
+    }
+};
 
 namespace {
 
@@ -80,6 +88,39 @@ void testScanAllApplesThenDeleteOddKeys() {
     expect(!ranged.isValid(), "scan 101-200 ends after 200");
 }
 
+void testFinishedIteratorStaysPut() {
+    MemTable<int, std::string> table;
+    table.put(1, "apple");
+    table.put(2, "apple");
+
+    MemTableIterator<int, std::string> iter(1, 2, table);
+    iter.next();
+    iter.next();
+    const std::size_t endIndex = MemTableIteratorIndex::get(iter);
+    expect(!iter.isValid(), "the iterator is invalid at the end");
+    expect(endIndex == 2, "the end index is one past the last entry");
+
+    bool threw = false;
+    try {
+        (void)iter.getCurrent();
+    } catch (const std::out_of_range&) {
+        threw = true;
+    }
+    expect(threw, "getCurrent at the end throws");
+
+    iter.next();
+    expect(MemTableIteratorIndex::get(iter) == endIndex,
+           "next at the end leaves the index unchanged");
+    expect(!iter.isValid(), "next at the end stays invalid");
+    threw = false;
+    try {
+        (void)iter.getCurrent();
+    } catch (const std::out_of_range&) {
+        threw = true;
+    }
+    expect(threw, "getCurrent still throws after next at the end");
+}
+
 void testConcurrentIteratorSnapshots() {
     MemTable<int, std::string> table;
     fillApples(table);
@@ -145,6 +186,7 @@ void testConcurrentIteratorSnapshots() {
 
 int main() {
     testScanAllApplesThenDeleteOddKeys();
+    testFinishedIteratorStaysPut();
     testConcurrentIteratorSnapshots();
 
     if (gFailures != 0) {

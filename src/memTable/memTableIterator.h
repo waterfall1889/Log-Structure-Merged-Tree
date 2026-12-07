@@ -22,6 +22,8 @@ template <typename KeyTemplate, typename ValueTemplate> class MemTableIterator {
     // 当前迭代器的下标
     std::size_t current_index;
 
+    friend struct MemTableIteratorIndex;
+
   public:
     // 构造函数
     MemTableIterator(const KeyTemplate& start_key, const KeyTemplate& end_key,
