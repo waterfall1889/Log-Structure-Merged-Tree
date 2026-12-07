@@ -1,5 +1,10 @@
 #include "lsmStorageEngine/lsmStorageInner.h"
 
+#include "lsmIterator/lsmIterator.h"
+
+#include <utility>
+#include <vector>
+
 template <typename KeyTemplate, typename ValueTemplate>
 LsmStorageInner<KeyTemplate, ValueTemplate>::LsmStorageInner()
     : state(std::make_unique<LsmStorageState<KeyTemplate, ValueTemplate>>()) {}
@@ -97,4 +102,39 @@ LsmStorageInner<KeyTemplate, ValueTemplate>::get(const KeyTemplate& key) {
 
     // 如果都没有找到，返回空
     return std::nullopt;
+}
+
+template <typename KeyTemplate, typename ValueTemplate>
+void LsmStorageInner<KeyTemplate, ValueTemplate>::scan(
+    const KeyTemplate& startKey, const KeyTemplate& endKey,
+    std::vector<std::pair<KeyTemplate, MemTableEntry<ValueTemplate>>>& results) {
+    // 拿共享锁。
+    std::shared_lock<std::shared_mutex> lock(state_shared_mutex);
+
+    // 对于每个memTable，设一个memTable Iterator去做单表扫描。
+    // 扫描顺序：从新到旧。
+    // 首先是mutable memTable，然后是immutableMemtables。
+    std::vector<MemTableIterator<KeyTemplate, ValueTemplate>> iterators;
+    iterators.push_back(
+        MemTableIterator<KeyTemplate, ValueTemplate>(startKey, endKey, mutableMemtable()));
+    for (auto& immutableMemtable : state->getImmutableMemtables()) {
+        iterators.push_back(
+            MemTableIterator<KeyTemplate, ValueTemplate>(startKey, endKey, *immutableMemtable));
+    }
+
+    // 扫描完成后，放出共享锁，避免长时间阻塞
+    lock.unlock();
+
+    // 利用mergeIterator合并所有扫描结果。
+    MergeIterator<KeyTemplate, ValueTemplate> merged(std::move(iterators));
+
+    // 利用lsmIterator遍历合并后的结果，过滤tombstone。
+    LsmIterator<KeyTemplate, ValueTemplate> lsmIterator(std::move(merged));
+
+    // results存储结果给调用方。
+    results.clear();
+    while (lsmIterator.isValid()) {
+        results.push_back(lsmIterator.getCurrent());
+        lsmIterator.next();
+    }
 }

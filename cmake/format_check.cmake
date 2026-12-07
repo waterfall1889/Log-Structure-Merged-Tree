@@ -14,6 +14,8 @@ set(FORMAT_FILES
     ${SOURCE_DIR}/src/memTable/memTableIterator.h
     ${SOURCE_DIR}/src/mergeIterator/mergeIterator.h
     ${SOURCE_DIR}/src/mergeIterator/mergeIterator.cpp
+    ${SOURCE_DIR}/src/lsmIterator/lsmIterator.h
+    ${SOURCE_DIR}/src/lsmIterator/lsmIterator.cpp
     ${SOURCE_DIR}/src/lsmStorageEngine/lsmStorageState.h
     ${SOURCE_DIR}/src/lsmStorageEngine/lsmStorageInner.h
     ${SOURCE_DIR}/src/lsmStorageEngine/lsmStorageInner.cpp
@@ -30,6 +32,8 @@ set(FORMAT_FILES
     ${SOURCE_DIR}/test/memTableIterator/memtable_iterator_raii_check.cpp
     ${SOURCE_DIR}/test/mergeIterator/merge_iterator_test.cpp
     ${SOURCE_DIR}/test/mergeIterator/merge_iterator_raii_check.cpp
+    ${SOURCE_DIR}/test/scan_temp/scan_test.cpp
+    ${SOURCE_DIR}/test/scan_temp/scan_raii_check.cpp
 )
 
 execute_process(

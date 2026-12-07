@@ -59,3 +59,39 @@ MemTable 包住跳表，加上墓碑和自己的 `mutex`。条目是值和 `isTo
 冻结测试在 `test/freeze/freeze_test.cpp`，由 `./test/freeze/run_freeze.sh` 顺序执行格式检查、ASan 与 UBSan、Valgrind Memcheck、ThreadSanitizer。某一项失败后继续后面的检查。同一份测试也接进原来的 `modular-test`，`run_all_memTable.sh` 的目标名单没有改。
 
 一次写入按 `sizeof(int) + 1020 = 1024` 字节计，2048 条正好 2MB，冻出一张表。4096 条冻出两张：前面是后写入的 2049 到 4096，后面是 1 到 2048，当前表是空的，编号是 2。`get` 能读到冻住的值；同键后写的值和后写的墓碑挡住旧值。四路并发写满后，可见条数等于写入条数。超长键值被拒绝，并且不会触发冻结。
+
+---
+
+## Day 3
+
+今天给引擎补上范围扫描。单表迭代器复制自己的区间，合并迭代器按从新到旧去重并保留墓碑，`LsmIterator` 再把墓碑跳过。`LsmStorageInner::scan` 把这三层接起来。WAL、刷盘、SSTable 和压缩还没做。
+
+### MemTableIterator
+
+构造时调用这张表的 `scan`，把闭区间 `[start, end]` 复制进自己的 `vector`。墓碑保留。迭代器不保存 `MemTable*`，也不保存跳表节点。拷贝禁止。移动把数据和当前下标一起带走，原对象的下标归零。
+
+`isValid()` 看下标是否还在结果里。`getCurrent()` 返回当前条目的常量引用；下标无效时抛 `std::out_of_range`。`next()` 在无效时直接返回，下标不变。从最后一条再调用 `next()`，函数会返回，但 `isValid()` 已经是 false。
+
+### MergeIterator
+
+调用方按从新到旧传入单表迭代器，下标 0 是最新的表。构造函数里用局部 `priority_queue` 排序。`priority_queue` 本身是大顶堆，比较器让键更小的先出；键相同则下标更小的先出。空迭代器不进堆。
+
+每个键只把最新的一条写入 `mergedEntries`，墓碑也写入。同键的更老条目只前进，不写入。合并过程中耗尽的迭代器留在原下标，合并结束后清空这份工作区。读接口和单表迭代器一样：无效时 `getCurrent()` 抛异常，`next()` 不再移动下标。
+
+### LsmIterator
+
+它只包住已经合并好的 `MergeIterator`，自己不再保存下标。构造时和每次 `next()` 之后调用 `skipTombstones()`，当前条是墓碑就继续前进。调用方看到的都是活记录。`next()` 正常返回不表示后面还有数据。后面全是墓碑，或者已经到末尾时，返回后 `isValid()` 为 false。
+
+### scan
+
+`scan` 先拿共享锁。在锁里为当前可写表建一个 `MemTableIterator`，再按 `immutableMemtables` 从下标 0 往后为每张冻结表各建一个。表的名单在这把共享锁里保持不变。单表复制完成后放开共享锁，再构造 `MergeIterator` 和 `LsmIterator`。`results` 先清空，然后只写入活记录。三个迭代器都在 `scan` 返回前销毁。
+
+同一个键的旧版本在 `MergeIterator` 构造时丢掉。墓碑对调用方消失发生在 `LsmIterator::skipTombstones()`。`get` 仍会把墓碑交回去。`scan` 用同一套从新到旧的顺序，只返回活键。
+
+### 测试
+
+三份测试各自一条脚本，某一项失败后继续后面的检查。`run_all_memTable.sh` 的目标名单没有改。
+
+- `./test/memTableIterator/run_memtable_iterator.sh`：格式、RAII、ASan 与 UBSan、Valgrind、ThreadSanitizer。键 1 到 200 先写成 `apple`，删掉奇数后再扫描 101 到 200，偶数是活值，奇数仍是墓碑。走到末尾后 `getCurrent()` 抛异常，再 `next()` 下标不变。
+- `./test/mergeIterator/run_merge_iterator.sh`：格式、RAII、ASan 与 UBSan、Valgrind。四张表从新到旧合并，键 1 到 600。5 的倍数是墓碑，共 120 条；其余按 3 的倍数、2 的倍数、其他键分别保留 `CCC`、`BBB`、`AAA`，各 160 条。
+- `./test/scan_temp/run_scan.sh`：上面五项都有，并接进 `modular-test`。键 1 到 3000，值长 2044，其中 2040 个 `a` 加四位键。键占 4 字节，一条 2048 字节，1024 条正好 2MB。冻结后最老的表是 1 到 1024，较新的冻结表是 1025 到 2048，可写表是 2049 到 3000。再删掉 10 的倍数，并把 100 的倍数写成 8 字节的 `Testxxxx`。合并结果里，10 的倍数且不是 100 的倍数是墓碑，100 的倍数是 `Testxxxx`。`LsmIterator` 和 `scan` 都丢掉这 270 条墓碑，留下 2730 条活记录。两路写入和两路扫描同时进行，写入会跨过一次冻结，扫描结果保持有序且没有墓碑。

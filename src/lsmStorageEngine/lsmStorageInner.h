@@ -40,6 +40,11 @@ template <typename KeyTemplate, typename ValueTemplate> class LsmStorageInner {
     // get
     std::optional<MemTableEntry<ValueTemplate>> get(const KeyTemplate& key);
 
+    // 扫描
+    // scan
+    void scan(const KeyTemplate& startKey, const KeyTemplate& endKey,
+              std::vector<std::pair<KeyTemplate, MemTableEntry<ValueTemplate>>>& results);
+
   private:
     // 共享锁
     std::shared_mutex state_shared_mutex;
