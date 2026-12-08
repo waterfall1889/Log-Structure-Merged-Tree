@@ -18,6 +18,9 @@ void MemTable<KeyTemplate, ValueTemplate>::put(const KeyTemplate& key, const Val
     // key只允许支持 int / uint / float / double / std::string 类型
     // value只允许支持 int / uint / float / double / std::string 类型
     // 先写 一个工具函数 getSize() 用这个函数判断大小
+    if (getSize(key) == 0) {
+        throw std::invalid_argument("Key must not be empty.");
+    }
     if (getSize(key) > SkipListNode<KeyTemplate, ValueTemplate>::MAX_KEY_SIZE ||
         getSize(value) > SkipListNode<KeyTemplate, ValueTemplate>::MAX_VALUE_SIZE) {
         throw std::invalid_argument("Key or Value size exceeds the maximum size.");
@@ -45,6 +48,9 @@ void MemTable<KeyTemplate, ValueTemplate>::remove(const KeyTemplate& key) {
     // Check if the key and value are within the maximum size.
     // 如果 Key 的大小超过限制，那么抛出异常。
     // key只允许支持 int / uint / float / double / std::string 类型
+    if (getSize(key) == 0) {
+        throw std::invalid_argument("Key must not be empty.");
+    }
     if (getSize(key) > SkipListNode<KeyTemplate, ValueTemplate>::MAX_KEY_SIZE) {
         throw std::invalid_argument("Key size exceeds the maximum size.");
     }

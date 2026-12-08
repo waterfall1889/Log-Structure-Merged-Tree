@@ -22,8 +22,8 @@
 
 对 `MemTable<std::string, std::string>` 和 `LsmStorageInner<std::string, std::string>` 各做一次。
 
-1. 放入长度 `4 * 1024 + 1` 的键。`put` 抛异常，`approximate_size()` 仍是 0，`get` 没有这个键。
-2. 放入长度 `1024 * 1024 + 1` 的值。同样抛异常，容量不变，键不在表里。
+1. 放入长度 65536 的键。`put` 抛异常，`approximate_size()` 仍是 0，`get` 没有这个键。空键同样抛异常，容量不变。
+2. 放入长度 65536 的值。同样抛异常，容量不变，键不在表里。
 3. `LsmStorageState` 上做完这两次后，`getImmutableMemtables()` 仍是空的。超长写入不能触发冻结。
 
 ### 正好写满一张表

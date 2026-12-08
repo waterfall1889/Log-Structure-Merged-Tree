@@ -43,10 +43,14 @@ template <typename Func> void expectThrows(Func&& func, const char* message) {
 }
 
 void testOversizedRejected() {
-    const std::string longKey(4 * 1024 + 1, 'k');
-    const std::string longValue(1024 * 1024 + 1, 'v');
+    const std::string longKey(65536, 'k');
+    const std::string longValue(65536, 'v');
 
     MemTable<std::string, std::string> table;
+    expectThrows([&] { table.put("", "v"); }, "memtable rejects an empty key");
+    expect(table.approximate_size() == 0, "rejected empty key does not change capacity");
+    expectThrows([&] { table.remove(""); }, "memtable rejects an empty key on remove");
+    expect(table.approximate_size() == 0, "rejected empty remove does not change capacity");
     expectThrows([&] { table.put(longKey, "v"); }, "memtable rejects an oversized key");
     expect(table.approximate_size() == 0, "rejected key does not change capacity");
     expect(!table.get(longKey).has_value(), "rejected key is absent");
