@@ -1,6 +1,6 @@
 // block.h
 // - Block的构成：
-// Entry 部分：分成四部分: 
+// Entry 部分：分成四部分:
 // key_length(uint16类型，2B大小，范围0~65535)
 // key
 // value_length(uint16类型，2B大小，范围0~65535)
@@ -15,6 +15,16 @@
 
 class Block {
   public:
+    Block() = default;
+    ~Block() = default;
+    Block(const Block&) = default;
+    Block& operator=(const Block&) = default;
+    Block(Block&&) noexcept = default;
+    Block& operator=(Block&&) noexcept = default;
+
+    // build 把已经写好的数据区和偏移交过来。
+    Block(std::vector<uint8_t> data, std::vector<uint16_t> offset);
+
     // 获取 entry 数量
     size_t getEntryNum() const noexcept;
 
@@ -25,10 +35,9 @@ class Block {
     // 将 Block 编码。
     std::vector<uint8_t> encode() const;
 
-    // decode 
+    // decode
     // 给定一段编码数据，创建一个新的 Block。
     static Block decode(const std::vector<uint8_t>& data);
-
 
   private:
     // 放置entry的容器，uint8只是代表最小的单位，这个向量会一直向里面紧密地按次序顺序放入

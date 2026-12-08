@@ -2,7 +2,9 @@
 
 #include "block.h"
 
+#include <limits>
 #include <stdexcept>
+#include <utility>
 
 namespace {
 
@@ -27,6 +29,9 @@ void checkEntry(const std::vector<uint8_t>& data, std::size_t begin, std::size_t
 
 } // namespace
 
+Block::Block(std::vector<uint8_t> data, std::vector<uint16_t> offset)
+    : data_(std::move(data)), offset_(std::move(offset)) {}
+
 size_t Block::getEntryNum() const noexcept {
     return offset_.size();
 }
@@ -37,6 +42,9 @@ size_t Block::data_size() const noexcept {
 }
 
 std::vector<uint8_t> Block::encode() const {
+    if (offset_.size() > std::numeric_limits<uint16_t>::max()) {
+        throw std::invalid_argument("block entry count exceeds uint16_t");
+    }
     std::vector<uint8_t> encodeResult;
     encodeResult.reserve(data_.size() + offset_.size() * 2 + 2);
 

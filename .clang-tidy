@@ -10,6 +10,6 @@ Checks: >-
   clang-analyzer-cplusplus.NewDeleteLeaks,
   cppcoreguidelines-special-member-functions,
   cppcoreguidelines-owning-memory
-HeaderFilterRegex: (skiplist|memTable|memTableIterator|mergeIterator|lsmIterator|lsmStorageInner)\.(h|cpp)$|lsmStorageState\.h$
+HeaderFilterRegex: (skiplist|memTable|memTableIterator|mergeIterator|lsmIterator|lsmStorageInner|block|blockBuilder)\.(h|cpp)$|lsmStorageState\.h$
 FormatStyle: none
 WarningsAsErrors: ''
