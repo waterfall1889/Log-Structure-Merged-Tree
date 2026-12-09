@@ -1,9 +1,12 @@
 #include "block/block.cpp"
 #include "block/blockBuilder.cpp"
+#include "block/blockIterator.cpp"
 
+#include <algorithm>
 #include <cstdlib>
 #include <iostream>
 #include <limits>
+#include <span>
 #include <stdexcept>
 #include <string>
 #include <utility>
@@ -38,6 +41,11 @@ std::vector<uint8_t> keyOf(unsigned value) {
 
 std::vector<uint8_t> oneByte(uint8_t value) {
     return {value};
+}
+
+bool sameBytes(std::span<const uint8_t> bytes, const std::vector<uint8_t>& expected) {
+    return bytes.size() == expected.size() &&
+           std::equal(bytes.begin(), bytes.end(), expected.begin());
 }
 
 void expectRoundTrip(const Block& block, const char* message) {
@@ -148,6 +156,201 @@ void testEmptyBlockAndIllegalInput() {
                  "a key length past the data section is rejected");
 }
 
+void testIteratorReadsEntriesInOrder() {
+    BlockBuilder builder(4096);
+    expect(builder.add(oneByte('1'), {10, 20}), "the first scanned entry is added");
+    expect(builder.add(oneByte('3'), {}), "an empty value stays in the block");
+    expect(builder.add(oneByte('5'), {30}), "the last scanned entry is added");
+    const Block block = builder.build();
+
+    BlockIterator iter(&block);
+    expect(iter.isValid() && sameBytes(iter.key(), oneByte('1')),
+           "construction starts at the first key");
+    expect(iter.value().size() == 2 && iter.value()[0] == 10 && iter.value()[1] == 20,
+           "the first value is read through its range");
+    iter.next();
+    expect(iter.isValid() && sameBytes(iter.key(), oneByte('3')) && iter.value().empty(),
+           "an empty value remains a live entry");
+    iter.next();
+    expect(sameBytes(iter.key(), oneByte('5')) && iter.value().size() == 1 && iter.value()[0] == 30,
+           "next reaches the last entry");
+    iter.next();
+    expect(!iter.isValid(), "the end of the block is invalid");
+    expectThrows([&] { (void)iter.key(); }, "key rejects an invalid iterator");
+    expectThrows([&] { (void)iter.value(); }, "value rejects an invalid iterator");
+    iter.next();
+    expect(!iter.isValid(), "next at the end stays invalid");
+    iter.seekToFirst();
+    expect(sameBytes(iter.key(), oneByte('1')), "seek to first restores the first entry");
+}
+
+void testSeekToKeyAndSeekToLast() {
+    BlockBuilder builder(4096);
+    expect(builder.add(oneByte('1'), {10}), "the seek sample stores 1");
+    expect(builder.add(oneByte('3'), {30}), "the seek sample stores 3");
+    expect(builder.add(oneByte('5'), {50}), "the seek sample stores 5");
+    const Block block = builder.build();
+    BlockIterator iter(&block);
+
+    iter.seekToKey(oneByte('2'));
+    expect(sameBytes(iter.key(), oneByte('3')) && iter.value().size() == 1 && iter.value()[0] == 30,
+           "seeking 2 stops on 3");
+    iter.seekToKey(oneByte('3'));
+    expect(sameBytes(iter.key(), oneByte('3')), "an existing key stops on itself");
+    iter.seekToKey(oneByte('0'));
+    expect(sameBytes(iter.key(), oneByte('1')), "a key before the block stops on the first entry");
+    iter.seekToKey(oneByte('6'));
+    expect(!iter.isValid(), "a key after the block is invalid");
+    expectThrows([&] { (void)iter.key(); }, "a missed upper bound has no key");
+
+    iter.seekToLast();
+    expect(sameBytes(iter.key(), oneByte('5')), "seek to last lands on the final key");
+    iter.next();
+    expect(!iter.isValid(), "next after the last entry reaches the end");
+}
+
+void testByteOrderAndDecodedBlock() {
+    const std::vector<uint8_t> first{0x00, 0x02};
+    const std::vector<uint8_t> second{0x00, 0x10};
+    const std::vector<uint8_t> third{0x01};
+    BlockBuilder builder(4096);
+    expect(builder.add(first, {1}), "the low byte-order key is added");
+    expect(builder.add(second, {2}), "the middle byte-order key is added");
+    expect(builder.add(third, {3}), "the high byte-order key is added");
+    const Block decoded = Block::decode(builder.build().encode());
+    BlockIterator iter(&decoded);
+
+    iter.seekToKey(std::vector<uint8_t>{0x00, 0x03});
+    expect(sameBytes(iter.key(), second) && iter.value().size() == 1 && iter.value()[0] == 2,
+           "a key between entries stops on the next byte-order key");
+    iter.seekToKey(std::vector<uint8_t>{0x00, 0x02, 0x00});
+    expect(sameBytes(iter.key(), second), "a key longer than its prefix stops on the next entry");
+    iter.seekToKey(std::vector<uint8_t>{0x00});
+    expect(sameBytes(iter.key(), first), "a shorter prefix stops on the first entry");
+    iter.seekToKey(third);
+    expect(sameBytes(iter.key(), third), "the decoded block finds an existing key");
+}
+
+void testKeyCopyValueViewAndIndependentCopy() {
+    BlockBuilder builder(4096);
+    expect(builder.add(oneByte('1'), {10, 20}), "the view sample stores the first value");
+    expect(builder.add(oneByte('5'), {30}), "the view sample stores the last value");
+    const Block block = builder.build();
+    BlockIterator iter(&block);
+    const uint8_t* keyPointer = iter.key().data();
+    const uint8_t* valuePointer = iter.value().data();
+
+    BlockIterator copied = iter;
+    iter.seekToLast();
+    expect(sameBytes(copied.key(), oneByte('1')), "a copied iterator keeps its own key");
+    expect(keyPointer == iter.key().data() && keyPointer[0] == '5',
+           "the current key lives in the iterator");
+    expect(valuePointer[0] == 10 && valuePointer[1] == 20,
+           "the old value bytes remain in the block");
+    expect(iter.value().data() != valuePointer && iter.value().size() == 1 && iter.value()[0] == 30,
+           "the landed value is another range in the block");
+}
+
+void testEmptyBlockIterator() {
+    const Block empty;
+    BlockIterator iter(&empty);
+    expect(!iter.isValid(), "an empty block iterator is invalid");
+    expectThrows([&] { (void)iter.key(); }, "an empty block has no key");
+    expectThrows([&] { (void)iter.value(); }, "an empty block has no value");
+    iter.next();
+    iter.seekToLast();
+    iter.seekToKey(oneByte('1'));
+    expect(!iter.isValid(), "seeking an empty block stays invalid");
+    expectThrows([] { BlockIterator iterator(nullptr); }, "a null block is rejected");
+}
+
+void testSingleEntryBlock() {
+    BlockBuilder builder(4096);
+    expect(builder.add(oneByte('b'), {7, 8}), "the only entry is added");
+    const Block block = builder.build();
+    BlockIterator iter(&block);
+
+    expect(iter.isValid() && sameBytes(iter.key(), oneByte('b')),
+           "a single entry is valid at construction");
+    expect(iter.value().size() == 2 && iter.value()[0] == 7 && iter.value()[1] == 8,
+           "a single entry exposes its value");
+    iter.seekToKey(oneByte('a'));
+    expect(sameBytes(iter.key(), oneByte('b')), "a smaller key stops on the only entry");
+    iter.seekToKey(oneByte('b'));
+    expect(sameBytes(iter.key(), oneByte('b')), "the only existing key is found");
+    iter.seekToKey(oneByte('c'));
+    expect(!iter.isValid(), "a larger key misses the only entry");
+    iter.seekToFirst();
+    iter.next();
+    expect(!iter.isValid(), "next after the only entry is invalid");
+    iter.next();
+    expect(!iter.isValid(), "next on an invalid single-entry iterator stays invalid");
+}
+
+void testEmptyValueEntry() {
+    BlockBuilder onlyEmpty(4096);
+    expect(onlyEmpty.add(oneByte('k'), {}), "a block may contain only an empty value");
+    const Block onlyEmptyBlock = onlyEmpty.build();
+    BlockIterator onlyIter(&onlyEmptyBlock);
+    expect(onlyIter.isValid() && sameBytes(onlyIter.key(), oneByte('k')) &&
+               onlyIter.value().empty(),
+           "the sole empty value is a live entry");
+    onlyIter.next();
+    expect(!onlyIter.isValid(), "next after the sole empty value is invalid");
+    onlyIter.next();
+    expect(!onlyIter.isValid(), "next after that empty value stays invalid");
+
+    BlockBuilder builder(4096);
+    expect(builder.add(oneByte('a'), {}), "the first empty value is added");
+    expect(builder.add(oneByte('c'), {1}), "a later live value is added");
+    expect(builder.add(oneByte('e'), {}), "the last empty value is added");
+    const Block block = builder.build();
+    BlockIterator iter(&block);
+
+    expect(iter.isValid() && sameBytes(iter.key(), oneByte('a')) && iter.value().empty(),
+           "an empty value does not make the iterator invalid");
+    iter.next();
+    expect(iter.isValid() && sameBytes(iter.key(), oneByte('c')) && iter.value().size() == 1 &&
+               iter.value()[0] == 1,
+           "next moves past an empty value");
+    iter.next();
+    expect(iter.isValid() && sameBytes(iter.key(), oneByte('e')) && iter.value().empty(),
+           "the last entry may also have an empty value");
+    iter.seekToKey(oneByte('a'));
+    expect(iter.isValid() && iter.value().empty(), "seeking an empty-value key keeps that value");
+    iter.seekToKey(oneByte('b'));
+    expect(sameBytes(iter.key(), oneByte('c')) && iter.value().size() == 1,
+           "a key after an empty value stops on the next entry");
+    iter.seekToKey(oneByte('d'));
+    expect(sameBytes(iter.key(), oneByte('e')) && iter.value().empty(),
+           "a key between entries can land on an empty value");
+    iter.next();
+    expect(!iter.isValid(), "next after the last empty value is invalid");
+    iter.next();
+    expect(!iter.isValid(), "another next after the empty value stays invalid");
+}
+
+void testSeekAcrossManyKeys() {
+    BlockBuilder builder(1 << 20);
+    for (unsigned number = 2; number <= 200; number += 2) {
+        expect(builder.add(keyOf(number), oneByte(static_cast<uint8_t>(number))),
+               "an even key is added");
+    }
+    const Block block = builder.build();
+    BlockIterator iter(&block);
+
+    iter.seekToKey(keyOf(101));
+    expect(iter.isValid() && iter.key().size() == 2 && iter.key()[1] == 102,
+           "a missing key stops on the following entry");
+    iter.seekToKey(keyOf(200));
+    expect(iter.key()[1] == 200 && iter.value().size() == 1 && iter.value()[0] == 200,
+           "the last even key is found");
+    iter.seekToKey(keyOf(1));
+    expect(iter.key()[1] == 2, "a key smaller than every entry stops on the first");
+    iter.seekToKey(keyOf(201));
+    expect(!iter.isValid(), "a key larger than every entry is invalid");
+}
+
 } // namespace
 
 int main() {
@@ -157,6 +360,14 @@ int main() {
     testEntryCountStopsAtOffsetLimit();
     testOffsetNearUint16Limit();
     testEmptyBlockAndIllegalInput();
+    testIteratorReadsEntriesInOrder();
+    testSeekToKeyAndSeekToLast();
+    testByteOrderAndDecodedBlock();
+    testKeyCopyValueViewAndIndependentCopy();
+    testEmptyBlockIterator();
+    testSingleEntryBlock();
+    testEmptyValueEntry();
+    testSeekAcrossManyKeys();
 
     if (gFailures != 0) {
         std::cerr << gFailures << " assertion(s) failed\n";

@@ -12,8 +12,14 @@
 
 #include <vector>
 #include <cstdint>
+#include <cstddef>
+
+class BlockIterator;
 
 class Block {
+    // BlockIterator 是 Block 的友元类，可以访问 Block 的私有成员
+    friend class BlockIterator;
+
   public:
     Block() = default;
     ~Block() = default;
@@ -26,10 +32,10 @@ class Block {
     Block(std::vector<uint8_t> data, std::vector<uint16_t> offset);
 
     // 获取 entry 数量
-    size_t getEntryNum() const noexcept;
+    std::size_t getEntryNum() const noexcept;
 
     // 获取 Data Section 大小
-    size_t data_size() const noexcept;
+    std::size_t data_size() const noexcept;
 
     // encode
     // 将 Block 编码。

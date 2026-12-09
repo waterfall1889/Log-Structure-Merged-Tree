@@ -20,6 +20,8 @@ set(FORMAT_FILES
     ${SOURCE_DIR}/src/block/block.cpp
     ${SOURCE_DIR}/src/block/blockBuilder.h
     ${SOURCE_DIR}/src/block/blockBuilder.cpp
+    ${SOURCE_DIR}/src/block/blockIterator.h
+    ${SOURCE_DIR}/src/block/blockIterator.cpp
     ${SOURCE_DIR}/src/lsmStorageEngine/lsmStorageState.h
     ${SOURCE_DIR}/src/lsmStorageEngine/lsmStorageInner.h
     ${SOURCE_DIR}/src/lsmStorageEngine/lsmStorageInner.cpp

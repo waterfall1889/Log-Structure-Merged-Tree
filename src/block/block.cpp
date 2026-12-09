@@ -32,11 +32,11 @@ void checkEntry(const std::vector<uint8_t>& data, std::size_t begin, std::size_t
 Block::Block(std::vector<uint8_t> data, std::vector<uint16_t> offset)
     : data_(std::move(data)), offset_(std::move(offset)) {}
 
-size_t Block::getEntryNum() const noexcept {
+std::size_t Block::getEntryNum() const noexcept {
     return offset_.size();
 }
 
-size_t Block::data_size() const noexcept {
+std::size_t Block::data_size() const noexcept {
     // 数据区的大小就是 data_ 的 size, uint8 单个格子就是1字节
     return data_.size();
 }
