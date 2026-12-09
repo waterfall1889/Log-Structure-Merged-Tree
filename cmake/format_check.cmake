@@ -22,6 +22,12 @@ set(FORMAT_FILES
     ${SOURCE_DIR}/src/block/blockBuilder.cpp
     ${SOURCE_DIR}/src/block/blockIterator.h
     ${SOURCE_DIR}/src/block/blockIterator.cpp
+    ${SOURCE_DIR}/src/sst/sst.h
+    ${SOURCE_DIR}/src/sst/sst.cpp
+    ${SOURCE_DIR}/src/sst/sstBuilder.h
+    ${SOURCE_DIR}/src/sst/sstBuilder.cpp
+    ${SOURCE_DIR}/src/sst/sstIterator.h
+    ${SOURCE_DIR}/src/sst/sstIterator.cpp
     ${SOURCE_DIR}/src/lsmStorageEngine/lsmStorageState.h
     ${SOURCE_DIR}/src/lsmStorageEngine/lsmStorageInner.h
     ${SOURCE_DIR}/src/lsmStorageEngine/lsmStorageInner.cpp
@@ -42,6 +48,8 @@ set(FORMAT_FILES
     ${SOURCE_DIR}/test/scan_temp/scan_raii_check.cpp
     ${SOURCE_DIR}/test/block/block_test.cpp
     ${SOURCE_DIR}/test/block/block_raii_check.cpp
+    ${SOURCE_DIR}/test/sst/sst_test.cpp
+    ${SOURCE_DIR}/test/sst/sst_raii_check.cpp
 )
 
 execute_process(

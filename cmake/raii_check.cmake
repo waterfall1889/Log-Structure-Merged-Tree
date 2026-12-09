@@ -15,7 +15,8 @@ foreach(TIDY_FILE
         ${SOURCE_DIR}/test/memTableIterator/memtable_iterator_raii_check.cpp
         ${SOURCE_DIR}/test/mergeIterator/merge_iterator_raii_check.cpp
         ${SOURCE_DIR}/test/scan_temp/scan_raii_check.cpp
-        ${SOURCE_DIR}/test/block/block_raii_check.cpp)
+        ${SOURCE_DIR}/test/block/block_raii_check.cpp
+        ${SOURCE_DIR}/test/sst/sst_raii_check.cpp)
     execute_process(
         COMMAND ${CLANG_TIDY} -p ${BINARY_DIR} ${TIDY_FILE}
         RESULT_VARIABLE TIDY_RESULT

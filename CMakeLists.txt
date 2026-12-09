@@ -60,6 +60,10 @@ add_library(block_raii_check OBJECT test/block/block_raii_check.cpp)
 target_include_directories(block_raii_check PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
 set_target_properties(block_raii_check PROPERTIES EXCLUDE_FROM_ALL TRUE)
 
+add_library(sst_raii_check OBJECT test/sst/sst_raii_check.cpp)
+target_include_directories(sst_raii_check PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
+set_target_properties(sst_raii_check PROPERTIES EXCLUDE_FROM_ALL TRUE)
+
 # 模块测试：ASan/UBSan 与 Valgrind 必须使用不同的二进制，二者不能同时加载。
 add_executable(skiplist_modular_test test/memTable/Modular_Test/skiplist_test.cpp)
 target_include_directories(skiplist_modular_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src/skiplist)
@@ -255,6 +259,22 @@ target_link_options(block_modular_test PRIVATE -fsanitize=address,undefined)
 add_block_modular_test(block_modular_test_memcheck)
 target_compile_options(block_modular_test_memcheck PRIVATE -g -O1 -fno-omit-frame-pointer)
 
+function(add_sst_modular_test target_name)
+    add_executable(${target_name} test/sst/sst_test.cpp)
+    target_include_directories(${target_name} PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
+endfunction()
+
+add_sst_modular_test(sst_modular_test)
+target_compile_options(sst_modular_test PRIVATE
+    -fsanitize=address,undefined
+    -fno-omit-frame-pointer
+    -g
+)
+target_link_options(sst_modular_test PRIVATE -fsanitize=address,undefined)
+
+add_sst_modular_test(sst_modular_test_memcheck)
+target_compile_options(sst_modular_test_memcheck PRIVATE -g -O1 -fno-omit-frame-pointer)
+
 find_program(VALGRIND_EXE NAMES valgrind)
 
 add_custom_target(modular-test
@@ -277,6 +297,8 @@ add_custom_target(modular-test
         -DTEST_MEMCHECK_8=$<TARGET_FILE:scan_modular_test_memcheck>
         -DTEST_SANITIZER_9=$<TARGET_FILE:block_modular_test>
         -DTEST_MEMCHECK_9=$<TARGET_FILE:block_modular_test_memcheck>
+        -DTEST_SANITIZER_10=$<TARGET_FILE:sst_modular_test>
+        -DTEST_MEMCHECK_10=$<TARGET_FILE:sst_modular_test_memcheck>
         -DVALGRIND=${VALGRIND_EXE}
         -P ${CMAKE_SOURCE_DIR}/cmake/modular_test.cmake
     DEPENDS
@@ -298,6 +320,8 @@ add_custom_target(modular-test
         scan_modular_test_memcheck
         block_modular_test
         block_modular_test_memcheck
+        sst_modular_test
+        sst_modular_test_memcheck
     COMMENT "模块测试：功能 + ASan/UBSan + Valgrind Memcheck + 锁"
     VERBATIM
 )
@@ -320,7 +344,7 @@ add_custom_target(raii-check
         -DSOURCE_DIR=${CMAKE_SOURCE_DIR}
         -DBINARY_DIR=${CMAKE_BINARY_DIR}
         -P ${CMAKE_SOURCE_DIR}/cmake/raii_check.cmake
-    DEPENDS skiplist_raii_check memtable_raii_check lsm_storage_state_raii_check lsm_storage_inner_raii_check memtable_iterator_raii_check merge_iterator_raii_check scan_raii_check block_raii_check
+    DEPENDS skiplist_raii_check memtable_raii_check lsm_storage_state_raii_check lsm_storage_inner_raii_check memtable_iterator_raii_check merge_iterator_raii_check scan_raii_check block_raii_check sst_raii_check
     COMMENT "RAII 审查"
     VERBATIM
 )
