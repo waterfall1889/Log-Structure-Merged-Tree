@@ -60,19 +60,33 @@ function(add_tsan target_name)
     target_link_options(${target_name} PRIVATE -fsanitize=thread)
 endfunction()
 
-add_module_test(day1_memtable_test test/day1_memtable/day1_memtable_test.cpp)
+add_module_test(day1_memtable_test test/memtable/day1_memtable_test.cpp)
 add_asan(day1_memtable_test)
-add_module_test(day1_memtable_test_memcheck test/day1_memtable/day1_memtable_test.cpp)
+add_module_test(day1_memtable_test_memcheck test/memtable/day1_memtable_test.cpp)
 add_memcheck(day1_memtable_test_memcheck)
-add_module_test(day1_memtable_test_tsan test/day1_memtable/day1_memtable_test.cpp)
+add_module_test(day1_memtable_test_tsan test/memtable/day1_memtable_test.cpp)
 add_tsan(day1_memtable_test_tsan)
 
-add_module_test(day2_merge_iterator_test test/day2_merge_iterator/day2_merge_iterator_test.cpp)
+add_module_test(day2_merge_iterator_test test/merge_iterator/day2_merge_iterator_test.cpp)
 add_asan(day2_merge_iterator_test)
-add_module_test(day2_merge_iterator_test_memcheck test/day2_merge_iterator/day2_merge_iterator_test.cpp)
+add_module_test(day2_merge_iterator_test_memcheck test/merge_iterator/day2_merge_iterator_test.cpp)
 add_memcheck(day2_merge_iterator_test_memcheck)
-add_module_test(day2_merge_iterator_test_tsan test/day2_merge_iterator/day2_merge_iterator_test.cpp)
+add_module_test(day2_merge_iterator_test_tsan test/merge_iterator/day2_merge_iterator_test.cpp)
 add_tsan(day2_merge_iterator_test_tsan)
+
+add_module_test(day3_block_test test/block/day3_block_test.cpp)
+add_asan(day3_block_test)
+add_module_test(day3_block_test_memcheck test/block/day3_block_test.cpp)
+add_memcheck(day3_block_test_memcheck)
+add_module_test(day3_block_test_tsan test/block/day3_block_test.cpp)
+add_tsan(day3_block_test_tsan)
+
+add_module_test(day4_sst_test test/sst/day4_sst_test.cpp)
+add_asan(day4_sst_test)
+add_module_test(day4_sst_test_memcheck test/sst/day4_sst_test.cpp)
+add_memcheck(day4_sst_test_memcheck)
+add_module_test(day4_sst_test_tsan test/sst/day4_sst_test.cpp)
+add_tsan(day4_sst_test_tsan)
 
 add_module_test(block_cache_test test/block_cache/block_cache_test.cpp)
 add_asan(block_cache_test)
@@ -81,14 +95,22 @@ add_memcheck(block_cache_test_memcheck)
 add_module_test(block_cache_test_tsan test/block_cache/block_cache_test.cpp)
 add_tsan(block_cache_test_tsan)
 
-add_library(day1_memtable_raii_check OBJECT test/day1_memtable/day1_memtable_raii_check.cpp)
+add_library(day1_memtable_raii_check OBJECT test/memtable/day1_memtable_raii_check.cpp)
 target_include_directories(day1_memtable_raii_check PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
 set_target_properties(day1_memtable_raii_check PROPERTIES EXCLUDE_FROM_ALL TRUE)
 
 add_library(day2_merge_iterator_raii_check OBJECT
-    test/day2_merge_iterator/day2_merge_iterator_raii_check.cpp)
+    test/merge_iterator/day2_merge_iterator_raii_check.cpp)
 target_include_directories(day2_merge_iterator_raii_check PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
 set_target_properties(day2_merge_iterator_raii_check PROPERTIES EXCLUDE_FROM_ALL TRUE)
+
+add_library(day3_block_raii_check OBJECT test/block/day3_block_raii_check.cpp)
+target_include_directories(day3_block_raii_check PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
+set_target_properties(day3_block_raii_check PROPERTIES EXCLUDE_FROM_ALL TRUE)
+
+add_library(day4_sst_raii_check OBJECT test/sst/day4_sst_raii_check.cpp)
+target_include_directories(day4_sst_raii_check PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
+set_target_properties(day4_sst_raii_check PROPERTIES EXCLUDE_FROM_ALL TRUE)
 
 add_library(block_cache_raii_check OBJECT test/block_cache/block_cache_raii_check.cpp)
 target_include_directories(block_cache_raii_check PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
@@ -102,6 +124,10 @@ add_custom_target(modular-test
         -DTEST_MEMCHECK_2=$<TARGET_FILE:day2_merge_iterator_test_memcheck>
         -DTEST_SANITIZER_3=$<TARGET_FILE:block_cache_test>
         -DTEST_MEMCHECK_3=$<TARGET_FILE:block_cache_test_memcheck>
+        -DTEST_SANITIZER_4=$<TARGET_FILE:day3_block_test>
+        -DTEST_MEMCHECK_4=$<TARGET_FILE:day3_block_test_memcheck>
+        -DTEST_SANITIZER_5=$<TARGET_FILE:day4_sst_test>
+        -DTEST_MEMCHECK_5=$<TARGET_FILE:day4_sst_test_memcheck>
         -DVALGRIND=${VALGRIND_EXE}
         -P ${CMAKE_SOURCE_DIR}/cmake/modular_test.cmake
     DEPENDS
@@ -111,6 +137,10 @@ add_custom_target(modular-test
         day2_merge_iterator_test_memcheck
         block_cache_test
         block_cache_test_memcheck
+        day3_block_test
+        day3_block_test_memcheck
+        day4_sst_test
+        day4_sst_test_memcheck
     COMMENT "模块测试：功能 + ASan/UBSan + Valgrind Memcheck"
     VERBATIM
 )
@@ -130,7 +160,8 @@ add_custom_target(raii-check
         -DSOURCE_DIR=${CMAKE_SOURCE_DIR}
         -DBINARY_DIR=${CMAKE_BINARY_DIR}
         -P ${CMAKE_SOURCE_DIR}/cmake/raii_check.cmake
-    DEPENDS day1_memtable_raii_check day2_merge_iterator_raii_check block_cache_raii_check
+    DEPENDS day1_memtable_raii_check day2_merge_iterator_raii_check day3_block_raii_check
+            day4_sst_raii_check block_cache_raii_check
     COMMENT "RAII 审查"
     VERBATIM
 )

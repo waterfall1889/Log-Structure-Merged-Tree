@@ -7,8 +7,10 @@ if(NOT SOURCE_DIR OR NOT BINARY_DIR)
 endif()
 
 set(TIDY_FILES
-    ${SOURCE_DIR}/test/day1_memtable/day1_memtable_raii_check.cpp
-    ${SOURCE_DIR}/test/day2_merge_iterator/day2_merge_iterator_raii_check.cpp
+    ${SOURCE_DIR}/test/memtable/day1_memtable_raii_check.cpp
+    ${SOURCE_DIR}/test/merge_iterator/day2_merge_iterator_raii_check.cpp
+    ${SOURCE_DIR}/test/block/day3_block_raii_check.cpp
+    ${SOURCE_DIR}/test/sst/day4_sst_raii_check.cpp
     ${SOURCE_DIR}/test/block_cache/block_cache_raii_check.cpp
 )
 set(TIDY_FAILED FALSE)

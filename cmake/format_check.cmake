@@ -38,10 +38,14 @@ set(FORMAT_FILES
     ${SOURCE_DIR}/src/sst/sstBuilder.cpp
     ${SOURCE_DIR}/src/sst/sstIterator.h
     ${SOURCE_DIR}/src/sst/sstIterator.cpp
-    ${SOURCE_DIR}/test/day1_memtable/day1_memtable_test.cpp
-    ${SOURCE_DIR}/test/day1_memtable/day1_memtable_raii_check.cpp
-    ${SOURCE_DIR}/test/day2_merge_iterator/day2_merge_iterator_test.cpp
-    ${SOURCE_DIR}/test/day2_merge_iterator/day2_merge_iterator_raii_check.cpp
+    ${SOURCE_DIR}/test/memtable/day1_memtable_test.cpp
+    ${SOURCE_DIR}/test/memtable/day1_memtable_raii_check.cpp
+    ${SOURCE_DIR}/test/merge_iterator/day2_merge_iterator_test.cpp
+    ${SOURCE_DIR}/test/merge_iterator/day2_merge_iterator_raii_check.cpp
+    ${SOURCE_DIR}/test/block/day3_block_test.cpp
+    ${SOURCE_DIR}/test/block/day3_block_raii_check.cpp
+    ${SOURCE_DIR}/test/sst/day4_sst_test.cpp
+    ${SOURCE_DIR}/test/sst/day4_sst_raii_check.cpp
     ${SOURCE_DIR}/test/block_cache/block_cache_test.cpp
     ${SOURCE_DIR}/test/block_cache/block_cache_raii_check.cpp
 )
