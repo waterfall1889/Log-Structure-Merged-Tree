@@ -1,107 +1,73 @@
+// memTable.cpp
+
 #include "memTable/memTable.h"
+
+#include "sst/sstBuilder.h"
+
 #include <limits>
+#include <mutex>
 #include <stdexcept>
+#include <utility>
 
-template <typename KeyTemplate, typename ValueTemplate>
-MemTable<KeyTemplate, ValueTemplate>::MemTable() : capacity(0), skiplist() {}
+std::shared_ptr<MemTable> MemTable::create(uint32_t id) {
+    return std::make_shared<MemTable>(id);
+}
 
-template <typename KeyTemplate, typename ValueTemplate>
-MemTable<KeyTemplate, ValueTemplate>::~MemTable() {}
+MemTable::MemTable(uint32_t id) : id_(id) {}
 
-template <typename KeyTemplate, typename ValueTemplate>
-void MemTable<KeyTemplate, ValueTemplate>::put(const KeyTemplate& key, const ValueTemplate& value) {
-    // 加锁。
-    std::lock_guard<std::mutex> lock(mutex);
-
-    // Check if the key and value are within the maximum size.
-    // 如果 Key 或者 Value 的大小超过限制，那么抛出异常。
-    // key只允许支持 int / uint / float / double / std::string 类型
-    // value只允许支持 int / uint / float / double / std::string 类型
-    // 先写 一个工具函数 getSize() 用这个函数判断大小
-    if (getSize(key) == 0) {
-        throw std::invalid_argument("Key must not be empty.");
-    }
-    if (getSize(key) > SkipListNode<KeyTemplate, ValueTemplate>::MAX_KEY_SIZE ||
-        getSize(value) > SkipListNode<KeyTemplate, ValueTemplate>::MAX_VALUE_SIZE) {
-        throw std::invalid_argument("Key or Value size exceeds the maximum size.");
-    }
-
-    // 写入条目，键不存在时也要插入，并且写入的条目 isTombstone 为 false。
-    skiplist.insert(key, MemTableEntry<ValueTemplate>(value, false));
-
-    // 更新容量。
-    // 累进计数，不考虑实际存储内容的大小，只考虑Key和Value的大小叠加，反映写入强度。
-    // 加入边界保护，避免溢出问题。
-    const std::size_t added = getSize(key) + getSize(value);
-    if (added > std::numeric_limits<std::size_t>::max() - capacity) {
-        capacity = std::numeric_limits<std::size_t>::max();
-    } else {
-        capacity += added;
+void MemTable::addApproximateSize(std::size_t delta) noexcept {
+    auto current = approximate_size_.load(std::memory_order_relaxed);
+    while (true) {
+        const auto maxSize = std::numeric_limits<std::size_t>::max();
+        const std::size_t next = delta > maxSize - current ? maxSize : current + delta;
+        if (approximate_size_.compare_exchange_weak(current, next, std::memory_order_relaxed)) {
+            return;
+        }
     }
 }
 
-template <typename KeyTemplate, typename ValueTemplate>
-void MemTable<KeyTemplate, ValueTemplate>::remove(const KeyTemplate& key) {
-    // 加锁。
-    std::lock_guard<std::mutex> lock(mutex);
-
-    // Check if the key and value are within the maximum size.
-    // 如果 Key 的大小超过限制，那么抛出异常。
-    // key只允许支持 int / uint / float / double / std::string 类型
-    if (getSize(key) == 0) {
-        throw std::invalid_argument("Key must not be empty.");
+void MemTable::put(std::span<const uint8_t> key, std::span<const uint8_t> value) {
+    if (key.empty()) {
+        throw std::invalid_argument("key must not be empty");
     }
-    if (getSize(key) > SkipListNode<KeyTemplate, ValueTemplate>::MAX_KEY_SIZE) {
-        throw std::invalid_argument("Key size exceeds the maximum size.");
+    std::unique_lock lock(rw_mutex_);
+    map_.insert(key, value);
+    addApproximateSize(key.size() + value.size());
+}
+
+std::optional<std::vector<uint8_t>> MemTable::get(std::span<const uint8_t> key) const {
+    std::shared_lock lock(rw_mutex_);
+    return map_.get(key);
+}
+
+MemTableIterator MemTable::scan(const Bound& lower, const Bound& upper) const {
+    std::vector<std::pair<std::vector<uint8_t>, std::vector<uint8_t>>> entries;
+    {
+        std::shared_lock lock(rw_mutex_);
+        entries = map_.scan(lower, upper);
     }
+    return MemTableIterator(std::move(entries));
+}
 
-    // 写入墓碑，键不存在时也要插入，并且写入的条目 isTombstone 为 true。
-    skiplist.insert(key, MemTableEntry<ValueTemplate>(ValueTemplate(), true));
-
-    // 更新容量。
-    // 加入边界保护，避免溢出问题。
-    const std::size_t added = getSize(key) + getSize(ValueTemplate());
-    if (added > std::numeric_limits<std::size_t>::max() - capacity) {
-        capacity = std::numeric_limits<std::size_t>::max();
-    } else {
-        capacity += added;
+void MemTable::flush(SSTBuilder& builder) const {
+    std::shared_lock lock(rw_mutex_);
+    const auto entries = map_.scan(Bound::unbounded(), Bound::unbounded());
+    for (const auto& entry : entries) {
+        if (!builder.add(entry.first, entry.second)) {
+            throw std::runtime_error("failed to flush memtable entry");
+        }
     }
 }
 
-template <typename KeyTemplate, typename ValueTemplate>
-std::optional<MemTableEntry<ValueTemplate>>
-MemTable<KeyTemplate, ValueTemplate>::get(const KeyTemplate& key) {
-    // 加锁。
-    std::lock_guard<std::mutex> lock(mutex);
-
-    // 获取条目。
-    return skiplist.get(key);
+uint32_t MemTable::id() const noexcept {
+    return id_;
 }
 
-template <typename KeyTemplate, typename ValueTemplate>
-void MemTable<KeyTemplate, ValueTemplate>::scan(
-    const KeyTemplate& startKey, const KeyTemplate& endKey,
-    std::vector<std::pair<KeyTemplate, MemTableEntry<ValueTemplate>>>& results) {
-    // 加锁。
-    std::lock_guard<std::mutex> lock(mutex);
-
-    // 清空结果。
-    results.clear();
-
-    // 扫描跳表。
-    auto entries = skiplist.scan(startKey, endKey);
-
-    // 写入结果。
-    for (const auto& [key, entry] : entries) {
-        results.push_back(std::make_pair(key, entry));
-    }
+std::size_t MemTable::approximateSize() const noexcept {
+    return approximate_size_.load(std::memory_order_relaxed);
 }
 
-template <typename KeyTemplate, typename ValueTemplate>
-std::size_t MemTable<KeyTemplate, ValueTemplate>::approximate_size() {
-    // 先拿锁，避免和其他线程冲突
-    std::lock_guard<std::mutex> lock(mutex);
-
-    // 返回容量。
-    return this->capacity;
+bool MemTable::isEmpty() const {
+    std::shared_lock lock(rw_mutex_);
+    return map_.empty();
 }

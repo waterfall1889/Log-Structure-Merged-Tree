@@ -1,15 +1,14 @@
 # RAII 审查。
-# SkipList 拥有 head、tail，以及 insert 分配的数据节点。
-# SkipListNode::forward 只保存后继，不拥有节点，不在这里改成智能指针。
-# MemTable 拥有其中的 SkipList，mutex 只保护这张表。
-# LsmStorageState 用 unique_ptr 拥有当前这张 MemTable。
-# LsmStorageInner 用 unique_ptr 拥有 LsmStorageState，shared_mutex 保护当前是哪一张表。
+# SkipList 用 unique_ptr 拥有头尾哨兵和数据节点。forward 只保存后继，不拥有节点。
+# MemTable 内含 SkipList。shared_mutex 保护这一张表。
+# LsmStorageState 用 shared_ptr 共享 MemTable，允许拷贝做 CoW。
+# LsmStorageInner 保存 shared_ptr<const LsmStorageState> 快照。
 Checks: >-
   -*,
   clang-analyzer-cplusplus.NewDelete,
   clang-analyzer-cplusplus.NewDeleteLeaks,
   cppcoreguidelines-special-member-functions,
   cppcoreguidelines-owning-memory
-HeaderFilterRegex: (skiplist|memTable|memTableIterator|mergeIterator|lsmIterator|lsmStorageInner|block|blockBuilder|blockIterator|sst|sstBuilder|sstIterator)\.(h|cpp)$|lsmStorageState\.h$
+HeaderFilterRegex: (bytes|bound|skiplist|memTable|memTableIterator|mergeIterator|fusedIterator|lsmIterator|lsmStorageInner|lsmStorageOptions|lsmStorageState|block|blockBuilder|blockIterator|blockCache|sst|sstBuilder|sstIterator)\.(h|cpp)$
 FormatStyle: none
 WarningsAsErrors: ''

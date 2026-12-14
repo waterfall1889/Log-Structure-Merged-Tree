@@ -1,59 +1,67 @@
 // lsmStorageInner.h
-// 持有唯一的 LsmStorageState
-// 在共享锁内转发给 mutableMemtable，实现线程安全的存储。
-// 显式删除 LsmStorageInner 的拷贝构造、拷贝赋值、移动构造和移动赋值
-// std::shared_mutex 允许多个线程同时拿共享锁，或者只让一个线程拿独占锁。
-// LsmStorageInner 上的 std::shared_mutex 保护的是“当前用的是哪一张表”。
-// put、remove、get 只是使用这张表，不把它换成另一张，所以拿共享锁；只有冻结、换表时才拿独占锁。
-// 多个读写任务的线程可以同时进入引擎，再各自去排队拿 MemTable 的 mutex。
-// 只有冻结、换表时才拿独占锁，那时会等正在进行的共享锁都放开，独占锁保证换表操作不会与持有共享锁的操作并发执行。
+// 读路径先复制 shared_ptr 快照，马上放开 state_rwlock_。
+// 冻结在 state_lock_ 里二次检查，避免把刚换上的空表再冻一次。
 
 #pragma once
 
+#include "common/bound.h"
+#include "iterators/fusedIterator.h"
+#include "lsmStorageEngine/lsmIterator.h"
+#include "lsmStorageEngine/lsmStorageOptions.h"
 #include "lsmStorageEngine/lsmStorageState.h"
-#include <shared_mutex>
+#include "sst/blockCache.h"
+
+#include <atomic>
+#include <cstdint>
+#include <filesystem>
 #include <memory>
+#include <mutex>
 #include <optional>
+#include <shared_mutex>
+#include <span>
+#include <vector>
 
-template <typename KeyTemplate, typename ValueTemplate> class LsmStorageInner {
+class LsmStorageInner {
   public:
-    LsmStorageInner();
+    explicit LsmStorageInner(std::filesystem::path path, LsmStorageOptions options);
+    ~LsmStorageInner() = default;
 
-    // 默认析构函数
-    ~LsmStorageInner();
-
-    // 禁止拷贝构造、拷贝赋值、移动构造和移动赋值
     LsmStorageInner(const LsmStorageInner&) = delete;
     LsmStorageInner& operator=(const LsmStorageInner&) = delete;
     LsmStorageInner(LsmStorageInner&&) = delete;
     LsmStorageInner& operator=(LsmStorageInner&&) = delete;
 
-    // 写入一条条目。
-    // put
-    void put(const KeyTemplate& key, const ValueTemplate& value);
+    static std::shared_ptr<LsmStorageInner> open(const std::filesystem::path& path,
+                                                 LsmStorageOptions options);
 
-    // 写入一条墓碑。
-    // remove
-    void remove(const KeyTemplate& key);
+    uint32_t nextSstId() noexcept;
 
-    // 获取一条条目。
-    // get
-    std::optional<MemTableEntry<ValueTemplate>> get(const KeyTemplate& key);
+    // 空键或空值抛 invalid_argument。写入后按估计大小尝试冻结。
+    void put(std::span<const uint8_t> key, std::span<const uint8_t> value);
+    // 空键抛 invalid_argument。删除写成空值墓碑。
+    void del(std::span<const uint8_t> key);
 
-    // 扫描
-    // scan
-    void scan(const KeyTemplate& startKey, const KeyTemplate& endKey,
-              std::vector<std::pair<KeyTemplate, MemTableEntry<ValueTemplate>>>& results);
+    void tryFreeze(std::size_t estimatedSize);
+    void forceFreezeMemtable(const std::unique_lock<std::mutex>& stateLockObserver);
+
+    // 命中墓碑立刻返回 nullopt，不再看更老的表。
+    std::optional<std::vector<uint8_t>> get(std::span<const uint8_t> key) const;
+
+    // 快照在放锁之后才建迭代器。上界和墓碑由 LsmIterator 处理。
+    FusedIterator<LsmIterator> scan(const Bound& lower, const Bound& upper) const;
+
+    std::mutex& stateLock() const noexcept;
+    std::shared_ptr<const LsmStorageState> stateSnapshot() const;
+
+    // 引擎持有的块缓存。Day 5/6 打开 SST 时传给 SSTable。
+    std::shared_ptr<BlockCache> blockCache() const noexcept;
 
   private:
-    // 共享锁
-    std::shared_mutex state_shared_mutex;
-
-    // 唯一的 LsmStorageState
-    // 持有唯一的 mutable MemTable
-    std::unique_ptr<LsmStorageState<KeyTemplate, ValueTemplate>> state;
-
-    // 获取当前可写表。
-    // mutable MemTable 的引用。
-    MemTable<KeyTemplate, ValueTemplate>& mutableMemtable();
+    mutable std::shared_mutex state_rwlock_;
+    std::shared_ptr<const LsmStorageState> state_;
+    mutable std::mutex state_lock_;
+    std::filesystem::path path_;
+    LsmStorageOptions options_;
+    std::shared_ptr<BlockCache> block_cache_;
+    std::atomic<uint32_t> next_sst_id_{1};
 };

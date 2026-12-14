@@ -44,7 +44,7 @@ std::span<const uint8_t> SSTableIterator::value() const {
 
 void SSTableIterator::loadBlock(uint32_t block_index) {
     block_idx_ = block_index;
-    current_block_ = std::make_shared<Block>(table_->readBlock(block_index));
+    current_block_ = table_->readBlockCached(block_index);
     block_iter_.emplace(current_block_.get());
 }
 

@@ -105,11 +105,13 @@ uint64_t FileObject::size() const noexcept {
     return size_;
 }
 
-SSTable::SSTable(FileObject file, std::vector<SSTableMeta> meta, uint32_t metaOffset, uint32_t id)
+SSTable::SSTable(FileObject file, std::vector<SSTableMeta> meta, uint32_t metaOffset, uint32_t id,
+                 std::shared_ptr<BlockCache> blockCache)
     : file_(std::move(file)), meta_data_(std::move(meta)), meta_data_block_offset_(metaOffset),
-      sst_id_(id) {}
+      sst_id_(id), block_cache_(std::move(blockCache)) {}
 
-SSTable SSTable::open(const std::string& path, uint32_t id) {
+SSTable SSTable::open(const std::string& path, uint32_t id,
+                      std::shared_ptr<BlockCache> blockCache) {
     FileObject file = FileObject::open(path);
     if (file.size() < 4) {
         throw std::invalid_argument("sst file is truncated");
@@ -133,7 +135,7 @@ SSTable SSTable::open(const std::string& path, uint32_t id) {
             throw std::invalid_argument("sst block offset exceeds the data section");
         }
     }
-    return SSTable(std::move(file), std::move(metas), metaOffset, id);
+    return SSTable(std::move(file), std::move(metas), metaOffset, id, std::move(blockCache));
 }
 
 std::vector<uint8_t> SSTable::encode(const std::vector<SSTableMeta>& metas) {
@@ -202,14 +204,22 @@ std::vector<SSTableMeta> SSTable::decode(const std::vector<uint8_t>& data) {
     return metas;
 }
 
-Block SSTable::readBlock(uint32_t block_index) const {
+std::shared_ptr<const Block> SSTable::readBlock(uint32_t block_index) const {
     if (block_index >= meta_data_.size()) {
         throw std::out_of_range("sst block index is out of range");
     }
     const uint32_t start = meta_data_[block_index].offset;
     const uint32_t end = block_index + 1 < meta_data_.size() ? meta_data_[block_index + 1].offset
                                                              : meta_data_block_offset_;
-    return Block::decode(file_.read(start, end - start));
+    return std::make_shared<const Block>(Block::decode(file_.read(start, end - start)));
+}
+
+std::shared_ptr<const Block> SSTable::readBlockCached(uint32_t block_index) const {
+    if (block_cache_ != nullptr) {
+        return block_cache_->getOrInsert(sst_id_, block_index,
+                                         [this, block_index]() { return readBlock(block_index); });
+    }
+    return readBlock(block_index);
 }
 
 uint32_t SSTable::findBlockIdx(std::span<const uint8_t> key) const {

@@ -44,7 +44,8 @@ class SSTBuilder {
     // 封住最后一块，编码元数据数组，再追加元数据区起点。
     // 整段写入 path，并返回按这个路径打开的 SSTable。
     // 一块都没有时抛异常。调用后不能再 add。
-    SSTable build(const std::string& path, uint32_t id = 0);
+    SSTable build(const std::string& path, uint32_t id = 0,
+                  std::shared_ptr<BlockCache> blockCache = nullptr);
 
   private:
     // 把当前块编码后接到 data_ 末尾，并记下它的起点、首键和尾键。

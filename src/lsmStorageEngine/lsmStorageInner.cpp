@@ -1,140 +1,126 @@
+// lsmStorageInner.cpp
+
 #include "lsmStorageEngine/lsmStorageInner.h"
 
-#include "lsmIterator/lsmIterator.h"
-
+#include <stdexcept>
 #include <utility>
-#include <vector>
 
-template <typename KeyTemplate, typename ValueTemplate>
-LsmStorageInner<KeyTemplate, ValueTemplate>::LsmStorageInner()
-    : state(std::make_unique<LsmStorageState<KeyTemplate, ValueTemplate>>()) {}
+LsmStorageInner::LsmStorageInner(std::filesystem::path path, LsmStorageOptions options)
+    : state_(std::make_shared<const LsmStorageState>(LsmStorageState::create(options))),
+      path_(std::move(path)), options_(options),
+      block_cache_(std::make_shared<BlockCache>(options_.block_cache_capacity)) {}
 
-template <typename KeyTemplate, typename ValueTemplate>
-LsmStorageInner<KeyTemplate, ValueTemplate>::~LsmStorageInner() {}
-
-template <typename KeyTemplate, typename ValueTemplate>
-MemTable<KeyTemplate, ValueTemplate>&
-LsmStorageInner<KeyTemplate, ValueTemplate>::mutableMemtable() {
-    // 调用方已经持有共享锁。这里只取出当前表，不再加锁。
-    return state->mutableMemtable();
+std::shared_ptr<LsmStorageInner> LsmStorageInner::open(const std::filesystem::path& path,
+                                                       LsmStorageOptions options) {
+    return std::make_shared<LsmStorageInner>(path, options);
 }
 
-template <typename KeyTemplate, typename ValueTemplate>
-void LsmStorageInner<KeyTemplate, ValueTemplate>::put(const KeyTemplate& key,
-                                                      const ValueTemplate& value) {
-    // 拿共享锁。
-    std::shared_lock<std::shared_mutex> lock(state_shared_mutex);
-    // 写入mutable memTable
-    this->mutableMemtable().put(key, value);
-    // 查询现在的memTable大小，若不足MAX_SIZE，则直接返回并释放共享锁
-    if (this->mutableMemtable().approximate_size() <
-        MemTable<KeyTemplate, ValueTemplate>::MAX_SIZE) {
-        return; // 自动释放共享锁
+std::shared_ptr<BlockCache> LsmStorageInner::blockCache() const noexcept {
+    return block_cache_;
+}
+
+uint32_t LsmStorageInner::nextSstId() noexcept {
+    return next_sst_id_.fetch_add(1, std::memory_order_seq_cst);
+}
+
+void LsmStorageInner::put(std::span<const uint8_t> key, std::span<const uint8_t> value) {
+    if (key.empty() || value.empty()) {
+        throw std::invalid_argument("key and value must not be empty");
     }
+    std::size_t estimatedSize = 0;
+    {
+        std::shared_lock guard(state_rwlock_);
+        state_->memtable->put(key, value);
+        estimatedSize = state_->memtable->approximateSize();
+    }
+    tryFreeze(estimatedSize);
+}
 
-    // 若超过MAX_SIZE，则需要请求冻结mutable memTable。
-    // 先放开共享锁，在锁外造好新表，再拿独占锁。
-    lock.unlock();
-    auto newMemtable = std::make_unique<MemTable<KeyTemplate, ValueTemplate>>();
-    std::unique_lock<std::shared_mutex> exclusiveLock(state_shared_mutex);
+void LsmStorageInner::del(std::span<const uint8_t> key) {
+    if (key.empty()) {
+        throw std::invalid_argument("key must not be empty");
+    }
+    std::size_t estimatedSize = 0;
+    {
+        std::shared_lock guard(state_rwlock_);
+        state_->memtable->put(key, {});
+        estimatedSize = state_->memtable->approximateSize();
+    }
+    tryFreeze(estimatedSize);
+}
 
-    // 二次检查现在的mutable MemTable，避免不必要的额外冻结
-    // 二次检查mutable MemTable 的当前容量
-    if (this->mutableMemtable().approximate_size() <
-        MemTable<KeyTemplate, ValueTemplate>::MAX_SIZE) {
+void LsmStorageInner::tryFreeze(std::size_t estimatedSize) {
+    if (estimatedSize < options_.target_sst_size) {
         return;
     }
-
-    // 独占锁里只换指针。新表没有装上时，随本函数结束销毁。
-    this->state->freezeAndBuildNewMutableMemtable(std::move(newMemtable));
+    std::unique_lock stateLock(state_lock_);
+    std::size_t currentSize = 0;
+    {
+        std::shared_lock readGuard(state_rwlock_);
+        currentSize = state_->memtable->approximateSize();
+    }
+    if (currentSize >= options_.target_sst_size) {
+        forceFreezeMemtable(stateLock);
+    }
 }
 
-template <typename KeyTemplate, typename ValueTemplate>
-void LsmStorageInner<KeyTemplate, ValueTemplate>::remove(const KeyTemplate& key) {
-    // 拿共享锁。
-    std::shared_lock<std::shared_mutex> lock(state_shared_mutex);
-
-    // 写入mutable memTable
-    this->mutableMemtable().remove(key);
-    // 查询现在的memTable大小，若不足MAX_SIZE，则直接返回并释放共享锁
-    if (this->mutableMemtable().approximate_size() <
-        MemTable<KeyTemplate, ValueTemplate>::MAX_SIZE) {
-        return; // 自动释放共享锁
+void LsmStorageInner::forceFreezeMemtable(const std::unique_lock<std::mutex>& stateLockObserver) {
+    if (!stateLockObserver.owns_lock() || stateLockObserver.mutex() != &state_lock_) {
+        throw std::invalid_argument("forceFreezeMemtable requires state_lock_");
     }
-
-    // 若超过MAX_SIZE，则需要请求冻结mutable memTable。
-    // 先放开共享锁，在锁外造好新表，再拿独占锁。
-    lock.unlock();
-    auto newMemtable = std::make_unique<MemTable<KeyTemplate, ValueTemplate>>();
-    std::unique_lock<std::shared_mutex> exclusiveLock(state_shared_mutex);
-
-    // 二次检查现在的mutable MemTable，避免不必要的额外冻结
-    // 二次检查mutable MemTable 的当前容量
-    if (this->mutableMemtable().approximate_size() <
-        MemTable<KeyTemplate, ValueTemplate>::MAX_SIZE) {
-        return;
-    }
-
-    // 独占锁里只换指针。新表没有装上时，随本函数结束销毁。
-    this->state->freezeAndBuildNewMutableMemtable(std::move(newMemtable));
+    auto newMemtable = MemTable::create(nextSstId());
+    std::unique_lock writeGuard(state_rwlock_);
+    auto newState = std::make_shared<LsmStorageState>(*state_);
+    newState->imm_memtables.insert(newState->imm_memtables.begin(), newState->memtable);
+    newState->memtable = std::move(newMemtable);
+    state_ = std::move(newState);
 }
 
-template <typename KeyTemplate, typename ValueTemplate>
-std::optional<MemTableEntry<ValueTemplate>>
-LsmStorageInner<KeyTemplate, ValueTemplate>::get(const KeyTemplate& key) {
-    // 查询不换表，拿共享锁。墓碑原样返回，由调用方查看 isTombstone。
-    std::shared_lock<std::shared_mutex> lock(state_shared_mutex);
-
-    // 从mutable memTable中查询
-    auto result = mutableMemtable().get(key);
-    if (result.has_value()) {
-        return result;
+std::optional<std::vector<uint8_t>> LsmStorageInner::get(std::span<const uint8_t> key) const {
+    std::shared_ptr<const LsmStorageState> snapshot;
+    {
+        std::shared_lock guard(state_rwlock_);
+        snapshot = state_;
     }
-
-    // 从新到旧查冻结表。共享锁一直拿着，避免换表改掉这份列表。
-    // 每张表的 get 自己加锁并在返回前放开，这里不同时拿两张表的锁。
-    for (auto& immutableMemtable : state->getImmutableMemtables()) {
-        result = immutableMemtable->get(key);
-        if (result.has_value()) {
-            return result;
+    if (const auto found = snapshot->memtable->get(key)) {
+        if (found->empty()) {
+            return std::nullopt;
+        }
+        return found;
+    }
+    for (const std::shared_ptr<MemTable>& table : snapshot->imm_memtables) {
+        if (const auto found = table->get(key)) {
+            if (found->empty()) {
+                return std::nullopt;
+            }
+            return found;
         }
     }
-
-    // 如果都没有找到，返回空
     return std::nullopt;
 }
 
-template <typename KeyTemplate, typename ValueTemplate>
-void LsmStorageInner<KeyTemplate, ValueTemplate>::scan(
-    const KeyTemplate& startKey, const KeyTemplate& endKey,
-    std::vector<std::pair<KeyTemplate, MemTableEntry<ValueTemplate>>>& results) {
-    // 拿共享锁。
-    std::shared_lock<std::shared_mutex> lock(state_shared_mutex);
-
-    // 对于每个memTable，设一个memTable Iterator去做单表扫描。
-    // 扫描顺序：从新到旧。
-    // 首先是mutable memTable，然后是immutableMemtables。
-    std::vector<MemTableIterator<KeyTemplate, ValueTemplate>> iterators;
-    iterators.push_back(
-        MemTableIterator<KeyTemplate, ValueTemplate>(startKey, endKey, mutableMemtable()));
-    for (auto& immutableMemtable : state->getImmutableMemtables()) {
-        iterators.push_back(
-            MemTableIterator<KeyTemplate, ValueTemplate>(startKey, endKey, *immutableMemtable));
+FusedIterator<LsmIterator> LsmStorageInner::scan(const Bound& lower, const Bound& upper) const {
+    std::shared_ptr<const LsmStorageState> snapshot;
+    {
+        std::shared_lock guard(state_rwlock_);
+        snapshot = state_;
     }
-
-    // 扫描完成后，放出共享锁，避免长时间阻塞
-    lock.unlock();
-
-    // 利用mergeIterator合并所有扫描结果。
-    MergeIterator<KeyTemplate, ValueTemplate> merged(std::move(iterators));
-
-    // 利用lsmIterator遍历合并后的结果，过滤tombstone。
-    LsmIterator<KeyTemplate, ValueTemplate> lsmIterator(std::move(merged));
-
-    // results存储结果给调用方。
-    results.clear();
-    while (lsmIterator.isValid()) {
-        results.push_back(lsmIterator.getCurrent());
-        lsmIterator.next();
+    std::vector<std::unique_ptr<MemTableIterator>> iters;
+    iters.reserve(snapshot->imm_memtables.size() + 1);
+    iters.push_back(std::make_unique<MemTableIterator>(snapshot->memtable->scan(lower, upper)));
+    for (const std::shared_ptr<MemTable>& table : snapshot->imm_memtables) {
+        iters.push_back(std::make_unique<MemTableIterator>(table->scan(lower, upper)));
     }
+    auto merged = MergeIterator<MemTableIterator>::create(std::move(iters));
+    auto inner = LsmIterator::create(std::move(merged), upper, std::move(snapshot));
+    return FusedIterator<LsmIterator>(std::move(inner));
+}
+
+std::mutex& LsmStorageInner::stateLock() const noexcept {
+    return state_lock_;
+}
+
+std::shared_ptr<const LsmStorageState> LsmStorageInner::stateSnapshot() const {
+    std::shared_lock guard(state_rwlock_);
+    return state_;
 }

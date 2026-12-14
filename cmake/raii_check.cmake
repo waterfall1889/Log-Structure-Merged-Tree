@@ -6,7 +6,11 @@ if(NOT SOURCE_DIR OR NOT BINARY_DIR)
     message(FATAL_ERROR "SOURCE_DIR 或 BINARY_DIR 未设置")
 endif()
 
-set(TIDY_FILES)
+set(TIDY_FILES
+    ${SOURCE_DIR}/test/day1_memtable/day1_memtable_raii_check.cpp
+    ${SOURCE_DIR}/test/day2_merge_iterator/day2_merge_iterator_raii_check.cpp
+    ${SOURCE_DIR}/test/block_cache/block_cache_raii_check.cpp
+)
 set(TIDY_FAILED FALSE)
 if(NOT TIDY_FILES)
     message(FATAL_ERROR "没有 RAII 审查文件")

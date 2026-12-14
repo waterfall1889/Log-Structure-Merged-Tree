@@ -74,7 +74,8 @@ std::size_t SSTBuilder::estimatedSize() const noexcept {
     return data_.size();
 }
 
-SSTable SSTBuilder::build(const std::string& path, uint32_t id) {
+SSTable SSTBuilder::build(const std::string& path, uint32_t id,
+                          std::shared_ptr<BlockCache> blockCache) {
     if (built_) {
         throw std::logic_error("sst builder is already built");
     }
@@ -107,5 +108,5 @@ SSTable SSTBuilder::build(const std::string& path, uint32_t id) {
     data_.shrink_to_fit();
     metas_.clear();
     metas_.shrink_to_fit();
-    return SSTable::open(path, id);
+    return SSTable::open(path, id, std::move(blockCache));
 }

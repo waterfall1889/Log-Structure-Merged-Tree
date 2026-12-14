@@ -7,30 +7,43 @@ if(NOT SOURCE_DIR)
 endif()
 
 set(FORMAT_FILES
+    ${SOURCE_DIR}/src/common/bytes.h
+    ${SOURCE_DIR}/src/common/bound.h
     ${SOURCE_DIR}/src/skiplist/skiplist.h
     ${SOURCE_DIR}/src/skiplist/skiplist.cpp
     ${SOURCE_DIR}/src/memTable/memTable.h
     ${SOURCE_DIR}/src/memTable/memTable.cpp
     ${SOURCE_DIR}/src/memTable/memTableIterator.h
-    ${SOURCE_DIR}/src/mergeIterator/mergeIterator.h
-    ${SOURCE_DIR}/src/mergeIterator/mergeIterator.cpp
-    ${SOURCE_DIR}/src/lsmIterator/lsmIterator.h
-    ${SOURCE_DIR}/src/lsmIterator/lsmIterator.cpp
+    ${SOURCE_DIR}/src/memTable/memTableIterator.cpp
+    ${SOURCE_DIR}/src/iterators/mergeIterator.h
+    ${SOURCE_DIR}/src/iterators/fusedIterator.h
+    ${SOURCE_DIR}/src/lsmStorageEngine/lsmStorageOptions.h
+    ${SOURCE_DIR}/src/lsmStorageEngine/lsmStorageState.h
+    ${SOURCE_DIR}/src/lsmStorageEngine/lsmStorageState.cpp
+    ${SOURCE_DIR}/src/lsmStorageEngine/lsmStorageInner.h
+    ${SOURCE_DIR}/src/lsmStorageEngine/lsmStorageInner.cpp
+    ${SOURCE_DIR}/src/lsmStorageEngine/lsmIterator.h
+    ${SOURCE_DIR}/src/lsmStorageEngine/lsmIterator.cpp
     ${SOURCE_DIR}/src/block/block.h
     ${SOURCE_DIR}/src/block/block.cpp
     ${SOURCE_DIR}/src/block/blockBuilder.h
     ${SOURCE_DIR}/src/block/blockBuilder.cpp
     ${SOURCE_DIR}/src/block/blockIterator.h
     ${SOURCE_DIR}/src/block/blockIterator.cpp
+    ${SOURCE_DIR}/src/sst/blockCache.h
+    ${SOURCE_DIR}/src/sst/blockCache.cpp
     ${SOURCE_DIR}/src/sst/sst.h
     ${SOURCE_DIR}/src/sst/sst.cpp
     ${SOURCE_DIR}/src/sst/sstBuilder.h
     ${SOURCE_DIR}/src/sst/sstBuilder.cpp
     ${SOURCE_DIR}/src/sst/sstIterator.h
     ${SOURCE_DIR}/src/sst/sstIterator.cpp
-    ${SOURCE_DIR}/src/lsmStorageEngine/lsmStorageState.h
-    ${SOURCE_DIR}/src/lsmStorageEngine/lsmStorageInner.h
-    ${SOURCE_DIR}/src/lsmStorageEngine/lsmStorageInner.cpp
+    ${SOURCE_DIR}/test/day1_memtable/day1_memtable_test.cpp
+    ${SOURCE_DIR}/test/day1_memtable/day1_memtable_raii_check.cpp
+    ${SOURCE_DIR}/test/day2_merge_iterator/day2_merge_iterator_test.cpp
+    ${SOURCE_DIR}/test/day2_merge_iterator/day2_merge_iterator_raii_check.cpp
+    ${SOURCE_DIR}/test/block_cache/block_cache_test.cpp
+    ${SOURCE_DIR}/test/block_cache/block_cache_raii_check.cpp
 )
 
 execute_process(

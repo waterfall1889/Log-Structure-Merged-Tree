@@ -4,6 +4,8 @@
 
 #pragma once
 
+#include "sst/blockCache.h"
+
 #include <cstdint>
 #include <fstream>
 #include <memory>
@@ -67,7 +69,9 @@ class SSTable {
     ~SSTable() = default;
 
     // 打开 SST。只读取元数据区，不读取数据块。id 不写入文件。
-    static SSTable open(const std::string& path, uint32_t id = 0);
+    // blockCache 为空时，读块直接解码，不进入缓存。
+    static SSTable open(const std::string& path, uint32_t id = 0,
+                        std::shared_ptr<BlockCache> blockCache = nullptr);
 
     // 把元数据数组编码成字节。不含文件末尾的 4 字节起点。大端序。
     static std::vector<uint8_t> encode(const std::vector<SSTableMeta>& metas);
@@ -75,8 +79,11 @@ class SSTable {
     // 把元数据字节解码成数组。格式不完整时抛出 invalid_argument。
     static std::vector<SSTableMeta> decode(const std::vector<uint8_t>& data);
 
-    // 按块号读取一个数据块。下标越界抛出 out_of_range。
-    Block readBlock(uint32_t block_index) const;
+    // 按块号解码一个数据块。下标越界抛出 out_of_range。不经过缓存。
+    std::shared_ptr<const Block> readBlock(uint32_t block_index) const;
+
+    // 有缓存时按 (sst_id, block_index) 复用已解码的块，否则与 readBlock 相同。
+    std::shared_ptr<const Block> readBlockCached(uint32_t block_index) const;
 
     // 找到最后一个 first_key <= key 的块。键小于第一块时返回 0。
     uint32_t findBlockIdx(std::span<const uint8_t> key) const;
@@ -97,7 +104,8 @@ class SSTable {
     uint64_t fileSize() const noexcept;
 
   private:
-    SSTable(FileObject file, std::vector<SSTableMeta> meta, uint32_t metaOffset, uint32_t id);
+    SSTable(FileObject file, std::vector<SSTableMeta> meta, uint32_t metaOffset, uint32_t id,
+            std::shared_ptr<BlockCache> blockCache);
 
     // 只读文件。数据块从这里按偏移读取。
     FileObject file_;
@@ -110,4 +118,7 @@ class SSTable {
 
     // 表编号。缓存用来区分不同 SST 的同一块下标。
     uint32_t sst_id_;
+
+    // 为空表示每次读块都直接解码。
+    std::shared_ptr<BlockCache> block_cache_;
 };

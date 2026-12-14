@@ -1,125 +1,63 @@
+// skiplist.h
+// 字节键的跳表。数据节点、头哨兵和尾哨兵都由 unique_ptr 拥有。
+// forward 只保存后继，不拥有节点。空值原样保存，表示墓碑。
+
 #pragma once
 
-#include <vector>
+#include "common/bound.h"
+#include "common/bytes.h"
+
 #include <cstddef>
 #include <cstdint>
 #include <memory>
 #include <optional>
 #include <random>
+#include <span>
 #include <utility>
+#include <vector>
 
-template <typename KeyTemplate, typename ValueTemplate> struct SkipListNode {
-    KeyTemplate key;
-    ValueTemplate value;
-
-    // Maximum size of the Key and Value.
-    // 键和值最长 65535 字节，与块里的 u16 长度一致。
-    static const std::size_t MAX_KEY_SIZE = 65535;
-    static const std::size_t MAX_VALUE_SIZE = 65535;
-
-    // The List of next node, starting from Level 0.
-    // forward[0] represents next node on Level 0.
-    // forward[1] represents next node on Level 1.
-    // 用于表示后续节点的向量，其下标即为对应层级的后续节点。
-    std::vector<SkipListNode<KeyTemplate, ValueTemplate>*> forward;
-
-    SkipListNode(const KeyTemplate& key, const ValueTemplate& value, size_t level);
-};
-
-template <typename KeyTemplate, typename ValueTemplate> class SkipList {
-  private:
-    // The maximum level of the SkipList.
-    // 跳表的最大层级（下标）
-    static constexpr size_t MAX_LEVEL_NUMBER = 15;
-
-    using Node = SkipListNode<KeyTemplate, ValueTemplate>;
-
-    // The head node of the SkipList.
-    // 跳表的头节点，用于表示跳表的起点，不存储实际数据。SkipList 拥有该节点。
-    std::unique_ptr<Node> head;
-
-    // The tail node of the SkipList.
-    // 跳表的尾节点，用于表示跳表的终点，不存储实际数据。SkipList 拥有该节点。
-    std::unique_ptr<Node> tail;
-
-    // Data nodes owned by the SkipList. forward only stores non-owning links.
-    // 数据节点由跳表拥有。forward 只保存不拥有所有权的后继。
-    std::vector<std::unique_ptr<Node>> ownedNodes;
-
-    // Current maximum level.
-    // 当前最高层级（下标），下标从 0 开始，最大到 MAX_LEVEL_NUMBER 结束。
-    size_t currentMaxLevel;
-
-    // Current size.
-    // 当前元素数量
-    size_t currentSize;
-
-    // Random number generator.
-    // 随机数生成器
-    std::mt19937 generator;
-
-    // Randomly generate the height of the node.
-    // 随机生成节点高度，0 到 MAX_LEVEL_NUMBER 之间。
-    size_t randomLevel();
-
-    // Find the node with the specified key.
-    // 查找指定 Key 的节点
-    SkipListNode<KeyTemplate, ValueTemplate>* findNode(const KeyTemplate& key) const;
-
-    // Destroy all nodes.
-    // 释放所有节点
-    void destroy();
-
+class SkipList {
   public:
-    // The constructor of SkipList, with no key and value.
-    // 构造函数
     SkipList();
-
-    // The constructor of SkipList with a given key and value.
-    // 构造函数，带有一个键和值
-    SkipList(const KeyTemplate& key, const ValueTemplate& value);
-
-    // The destructor of SkipList.
-    // 析构函数
     ~SkipList();
 
-    // Disable copy and move operations.
-    // 禁止拷贝和移动
     SkipList(const SkipList&) = delete;
     SkipList& operator=(const SkipList&) = delete;
     SkipList(SkipList&&) = delete;
     SkipList& operator=(SkipList&&) = delete;
 
-    // Insert or update a key-value pair.
-    // 插入或更新键值对
-    void insert(const KeyTemplate& key, const ValueTemplate& value);
+    // 已有的键原地覆写 value，允许 value 为空。不产生重复节点。
+    void insert(std::span<const uint8_t> key, std::span<const uint8_t> value);
 
-    // Get the value associated with the specified key.
-    // 查询指定 Key 对应的 Value
-    std::optional<ValueTemplate> get(const KeyTemplate& key) const;
+    // 未命中返回 nullopt。命中墓碑时 optional 里是空 vector。
+    std::optional<std::vector<uint8_t>> get(std::span<const uint8_t> key) const;
 
-    // Erase the specified key.
-    // 删除指定 Key
-    bool erase(const KeyTemplate& key);
+    // 九种上下界组合都走这里。倒置区间和空区间返回空 vector。
+    std::vector<std::pair<std::vector<uint8_t>, std::vector<uint8_t>>>
+    scan(const Bound& lower, const Bound& upper) const;
 
-    // Check whether the specified key exists.
-    // 判断指定 Key 是否存在
-    bool contains(const KeyTemplate& key) const;
-
-    // Get the current number of elements.
-    // 获取当前元素数量
-    size_t size() const;
-
-    // Scan the key range [startKey, endKey].
-    // 扫描指定 Key 范围，包含起始和结束 Key。
-    std::vector<std::pair<KeyTemplate, ValueTemplate>> scan(const KeyTemplate& startKey,
-                                                            const KeyTemplate& endKey) const;
-
-    // Check whether the SkipList is empty.
-    // 判断跳表是否为空
-    bool empty() const;
-
-    // Clear all elements.
-    // 清空跳表
+    std::size_t size() const noexcept;
+    bool empty() const noexcept;
     void clear();
+
+  private:
+    struct Node {
+        std::vector<uint8_t> key;
+        std::vector<uint8_t> value;
+        // 不拥有后继。生命周期由 SkipList 的 unique_ptr 保证。
+        std::vector<Node*> forward;
+    };
+
+    // 层下标 0..15。层高按 p = 0.5 的几何分布选取。
+    static constexpr int kMaxLevel = 15;
+
+    std::unique_ptr<Node> head_;
+    std::unique_ptr<Node> tail_;
+    std::vector<std::unique_ptr<Node>> nodes_;
+    int max_level_{0};
+    std::size_t size_{0};
+    std::mt19937 rng_;
+
+    int randomLevel();
+    Node* lowerBound(std::span<const uint8_t> key) const;
 };
