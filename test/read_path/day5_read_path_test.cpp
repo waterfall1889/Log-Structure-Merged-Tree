@@ -1,6 +1,7 @@
 #include "iterators/fusedIterator.h"
 #include "iterators/mergeIterator.h"
 #include "iterators/twoMergeIterator.h"
+#include "lsmStorageEngine/lsmStorageInner.h"
 #include "memTable/memTable.h"
 #include "memTable/memTableIterator.h"
 #include "sst/blockCache.h"
@@ -8,11 +9,13 @@
 #include "sst/sstBuilder.h"
 #include "sst/sstIterator.h"
 
+#include <atomic>
 #include <cstdint>
 #include <filesystem>
 #include <initializer_list>
 #include <iostream>
 #include <memory>
+#include <mutex>
 #include <span>
 #include <stdexcept>
 #include <string>
@@ -336,6 +339,177 @@ void testTwoMergeMoveAndErrors() {
     CHECK(threwTainted);
 }
 
+void testStorageScanAcrossMemtableAndL0() {
+    const auto root = std::filesystem::temp_directory_path();
+    RemoveFile sstFile1(root / "mini-lsm-day5-task2-10.sst");
+    RemoveFile sstFile2(root / "mini-lsm-day5-task2-11.sst");
+
+    auto storage =
+        LsmStorageInner::open(root / "day5-task2-scan", LsmStorageOptions::defaultForWeek1Test());
+    storage->put(bytes("1"), bytes("233"));
+    storage->put(bytes("2"), bytes("2333"));
+    storage->put(bytes("00"), bytes("2333"));
+    {
+        std::unique_lock lock(storage->stateLock());
+        storage->forceFreezeMemtable(lock);
+    }
+    storage->put(bytes("3"), bytes("23333"));
+    storage->del(bytes("1"));
+
+    auto buildSst = [&](const std::filesystem::path& path, uint32_t id,
+                        std::initializer_list<Row> entries) {
+        SSTBuilder builder(4096);
+        for (const auto& [k, v] : entries) {
+            CHECK(builder.add(k, v));
+        }
+        return std::make_shared<const SSTable>(
+            builder.build(path.string(), id, storage->blockCache()));
+    };
+
+    auto sst1 =
+        buildSst(sstFile1.path, 10, {row("0", "2333333"), row("00", "2333333"), row("4", "23")});
+    auto sst2 = buildSst(sstFile2.path, 11, {row("4", "")});
+    storage->addL0Sstable(sst1);
+    storage->addL0Sstable(sst2);
+
+    const std::vector<Row> fullExpected{
+        row("0", "2333333"),
+        row("00", "2333"),
+        row("2", "2333"),
+        row("3", "23333"),
+    };
+    CHECK(collect(storage->scan(Bound::unbounded(), Bound::unbounded())) == fullExpected);
+    const std::size_t hitsAfterFirst = storage->blockCache()->hitCount();
+    CHECK(collect(storage->scan(Bound::unbounded(), Bound::unbounded())) == fullExpected);
+    CHECK(storage->blockCache()->hitCount() > hitsAfterFirst);
+
+    CHECK(collect(storage->scan(Bound::included(bytes("1")), Bound::included(bytes("2")))) ==
+          (std::vector<Row>{row("2", "2333")}));
+    CHECK(collect(storage->scan(Bound::excluded(bytes("1")), Bound::excluded(bytes("3")))) ==
+          (std::vector<Row>{row("2", "2333")}));
+    CHECK(collect(storage->scan(Bound::included(bytes("0")), Bound::included(bytes("1")))) ==
+          (std::vector<Row>{row("0", "2333333"), row("00", "2333")}));
+    CHECK(collect(storage->scan(Bound::excluded(bytes("0")), Bound::included(bytes("1")))) ==
+          (std::vector<Row>{row("00", "2333")}));
+    CHECK(collect(storage->scan(Bound::unbounded(), Bound::excluded(bytes("2")))) ==
+          (std::vector<Row>{row("0", "2333333"), row("00", "2333")}));
+    CHECK(collect(storage->scan(Bound::excluded(bytes("2")), Bound::unbounded())) ==
+          (std::vector<Row>{row("3", "23333")}));
+
+    CHECK(collect(storage->scan(Bound::included(bytes("3")), Bound::included(bytes("1")))).empty());
+    CHECK(collect(storage->scan(Bound::included(bytes("2")), Bound::excluded(bytes("2")))).empty());
+    CHECK(collect(storage->scan(Bound::excluded(bytes("2")), Bound::included(bytes("2")))).empty());
+    CHECK(collect(storage->scan(Bound::excluded(bytes("2")), Bound::excluded(bytes("2")))).empty());
+
+    storage->del(bytes("0"));
+    storage->put(bytes("4"), bytes("revived"));
+    CHECK(collect(storage->scan(Bound::unbounded(), Bound::unbounded())) ==
+          (std::vector<Row>{row("00", "2333"), row("2", "2333"), row("3", "23333"),
+                            row("4", "revived")}));
+}
+
+void testStorageScanEndBoundAtSeekPosition() {
+    const auto root = std::filesystem::temp_directory_path();
+    RemoveFile sstFile(root / "mini-lsm-day5-task2-seek-bound.sst");
+    RemoveFile multiBlockFile(root / "mini-lsm-day5-task2-multi-block.sst");
+
+    auto storage = LsmStorageInner::open(root / "day5-task2-seek-bound",
+                                         LsmStorageOptions::defaultForWeek1Test());
+    {
+        SSTBuilder builder(4096);
+        CHECK(builder.add(bytes("key00"), bytes("233")));
+        CHECK(builder.add(bytes("key11"), bytes("2333")));
+        auto sst = std::make_shared<const SSTable>(
+            builder.build(sstFile.path.string(), 10, storage->blockCache()));
+        storage->addL0Sstable(sst);
+    }
+
+    CHECK(collect(storage->scan(Bound::included(bytes("key01")), Bound::included(bytes("key01"))))
+              .empty());
+    CHECK(collect(storage->scan(Bound::included(bytes("key01")), Bound::excluded(bytes("key11"))))
+              .empty());
+    CHECK(
+        collect(storage->scan(Bound::included(bytes("key01")), Bound::included(bytes("key11")))) ==
+        (std::vector<Row>{row("key11", "2333")}));
+
+    auto multiStorage = LsmStorageInner::open(root / "day5-task2-multi-block",
+                                              LsmStorageOptions::defaultForWeek1Test());
+    {
+        SSTBuilder builder(32);
+        CHECK(builder.add(bytes("k01"), bytes("value-01-padding")));
+        CHECK(builder.add(bytes("k02"), bytes("value-02-padding")));
+        CHECK(builder.add(bytes("k03"), bytes("value-03-padding")));
+        auto sst = std::make_shared<const SSTable>(
+            builder.build(multiBlockFile.path.string(), 20, multiStorage->blockCache()));
+        CHECK(sst->numOfBlocks() >= 2);
+        multiStorage->addL0Sstable(sst);
+    }
+    CHECK(
+        collect(multiStorage->scan(Bound::excluded(bytes("k01")), Bound::included(bytes("k02")))) ==
+        (std::vector<Row>{row("k02", "value-02-padding")}));
+    CHECK(collect(multiStorage->scan(Bound::excluded(bytes("k03")), Bound::unbounded())).empty());
+}
+
+void testStorageScanSnapshotIsolationWithL0() {
+    const auto root = std::filesystem::temp_directory_path();
+    RemoveFile baseFile(root / "mini-lsm-day5-task2-snap-base.sst");
+    RemoveFile extraFile1(root / "mini-lsm-day5-task2-snap-extra1.sst");
+    RemoveFile extraFile2(root / "mini-lsm-day5-task2-snap-extra2.sst");
+
+    auto storage = LsmStorageInner::open(root / "day5-task2-snapshot",
+                                         LsmStorageOptions::defaultForWeek1Test());
+    {
+        SSTBuilder builder(64);
+        CHECK(builder.add(bytes("a"), bytes("sst-a")));
+        CHECK(builder.add(bytes("b"), bytes("sst-b")));
+        CHECK(builder.add(bytes("c"), bytes("sst-c")));
+        auto base = std::make_shared<const SSTable>(
+            builder.build(baseFile.path.string(), storage->nextSstId(), storage->blockCache()));
+        storage->addL0Sstable(base);
+    }
+    storage->put(bytes("b"), bytes("mem-b"));
+
+    const std::vector<Row> expectedSnapshot{
+        row("a", "sst-a"),
+        row("b", "mem-b"),
+        row("c", "sst-c"),
+    };
+    auto live = storage->scan(Bound::unbounded(), Bound::unbounded());
+
+    std::atomic<bool> mounted{false};
+    std::thread writer([&] {
+        SSTBuilder builder1(64);
+        CHECK(builder1.add(bytes("a"), bytes("")));
+        CHECK(builder1.add(bytes("d"), bytes("new-d")));
+        auto extra1 = std::make_shared<const SSTable>(
+            builder1.build(extraFile1.path.string(), storage->nextSstId(), storage->blockCache()));
+        storage->addL0Sstable(extra1);
+
+        SSTBuilder builder2(64);
+        CHECK(builder2.add(bytes("c"), bytes("override-c")));
+        auto extra2 = std::make_shared<const SSTable>(
+            builder2.build(extraFile2.path.string(), storage->nextSstId(), storage->blockCache()));
+        storage->addL0Sstable(extra2);
+
+        storage->del(bytes("b"));
+        storage->put(bytes("e"), bytes("mem-e"));
+        {
+            std::unique_lock lock(storage->stateLock());
+            storage->forceFreezeMemtable(lock);
+        }
+        mounted.store(true, std::memory_order_release);
+    });
+
+    while (!mounted.load(std::memory_order_acquire)) {
+        std::this_thread::yield();
+    }
+    CHECK(collect(std::move(live)) == expectedSnapshot);
+    writer.join();
+
+    CHECK(collect(storage->scan(Bound::unbounded(), Bound::unbounded())) ==
+          (std::vector<Row>{row("c", "override-c"), row("d", "new-d"), row("e", "mem-e")}));
+}
+
 void run(const char* name, void (*fn)()) {
     try {
         fn();
@@ -354,5 +528,8 @@ int main() {
     run("two merge empty", testTwoMergeEmpty);
     run("two merge cross type memtable and sst", testTwoMergeCrossTypeMemtableAndSst);
     run("two merge move and errors", testTwoMergeMoveAndErrors);
+    run("storage scan across memtable and l0", testStorageScanAcrossMemtableAndL0);
+    run("storage scan end bound at seek position", testStorageScanEndBoundAtSeekPosition);
+    run("storage scan snapshot isolation with l0", testStorageScanSnapshotIsolationWithL0);
     return gFailed == 0 ? 0 : 1;
 }

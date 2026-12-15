@@ -1,18 +1,21 @@
 // lsmIterator.h
-// Day 2 的内部迭代器只合并内存表。墓碑和上界在这里丢掉，调用方只看到活记录。
+// 内部迭代器合并内存表和 L0 SST。墓碑和上界在这里丢掉，调用方只看到活记录。
 
 #pragma once
 
 #include "common/bound.h"
 #include "iterators/mergeIterator.h"
+#include "iterators/twoMergeIterator.h"
 #include "lsmStorageEngine/lsmStorageState.h"
 #include "memTable/memTableIterator.h"
+#include "sst/sstIterator.h"
 
 #include <cstddef>
 #include <memory>
 #include <span>
 
-using LsmIteratorInner = MergeIterator<MemTableIterator>;
+using LsmIteratorInner =
+    TwoMergeIterator<MergeIterator<MemTableIterator>, MergeIterator<SSTableIterator>>;
 
 class LsmIterator {
   public:

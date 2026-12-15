@@ -2,7 +2,9 @@
 
 #include "lsmStorageEngine/lsmStorageInner.h"
 
+#include "common/bytes.h"
 #include "sst/sst.h"
+#include "sst/sstIterator.h"
 
 #include <stdexcept>
 #include <utility>
@@ -123,14 +125,45 @@ FusedIterator<LsmIterator> LsmStorageInner::scan(const Bound& lower, const Bound
         std::shared_lock guard(state_rwlock_);
         snapshot = state_;
     }
-    std::vector<std::unique_ptr<MemTableIterator>> iters;
-    iters.reserve(snapshot->imm_memtables.size() + 1);
-    iters.push_back(std::make_unique<MemTableIterator>(snapshot->memtable->scan(lower, upper)));
+    std::vector<std::unique_ptr<MemTableIterator>> memIters;
+    memIters.reserve(snapshot->imm_memtables.size() + 1);
+    memIters.push_back(std::make_unique<MemTableIterator>(snapshot->memtable->scan(lower, upper)));
     for (const std::shared_ptr<MemTable>& table : snapshot->imm_memtables) {
-        iters.push_back(std::make_unique<MemTableIterator>(table->scan(lower, upper)));
+        memIters.push_back(std::make_unique<MemTableIterator>(table->scan(lower, upper)));
     }
-    auto merged = MergeIterator<MemTableIterator>::create(std::move(iters));
-    auto inner = LsmIterator::create(std::move(merged), upper, std::move(snapshot));
+    auto memMerged = MergeIterator<MemTableIterator>::create(std::move(memIters));
+
+    std::vector<std::unique_ptr<SSTableIterator>> sstIters;
+    sstIters.reserve(snapshot->l0_sstables.size());
+    for (const uint32_t sstId : snapshot->l0_sstables) {
+        const auto found = snapshot->sstables.find(sstId);
+        if (found == snapshot->sstables.end() || !found->second) {
+            throw std::logic_error("L0 SSTable missing from snapshot");
+        }
+        const std::shared_ptr<const SSTable>& table = found->second;
+        std::unique_ptr<SSTableIterator> iter;
+        switch (lower.type()) {
+        case BoundType::Unbounded:
+            iter = std::make_unique<SSTableIterator>(SSTableIterator::createAndSeekToFirst(table));
+            break;
+        case BoundType::Included:
+            iter = std::make_unique<SSTableIterator>(
+                SSTableIterator::createAndSeekToKey(table, lower.key()));
+            break;
+        case BoundType::Excluded:
+            iter = std::make_unique<SSTableIterator>(
+                SSTableIterator::createAndSeekToKey(table, lower.key()));
+            if (iter->isValid() && compareKeys(iter->key(), lower.key()) == 0) {
+                iter->next();
+            }
+            break;
+        }
+        sstIters.push_back(std::move(iter));
+    }
+    auto sstMerged = MergeIterator<SSTableIterator>::create(std::move(sstIters));
+
+    auto combined = LsmIteratorInner::create(std::move(memMerged), std::move(sstMerged));
+    auto inner = LsmIterator::create(std::move(combined), upper, std::move(snapshot));
     return FusedIterator<LsmIterator>(std::move(inner));
 }
 

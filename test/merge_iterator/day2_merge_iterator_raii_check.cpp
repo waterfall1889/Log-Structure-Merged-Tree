@@ -27,8 +27,10 @@ void instantiateIterators() {
     fused.next();
     (void)fused.numActiveIterators();
 
-    auto lsm = LsmIterator::create(MergeIterator<MemTableIterator>::create({}), Bound::unbounded(),
-                                   nullptr);
+    auto lsm =
+        LsmIterator::create(LsmIteratorInner::create(MergeIterator<MemTableIterator>::create({}),
+                                                     MergeIterator<SSTableIterator>::create({})),
+                            Bound::unbounded(), nullptr);
     FusedIterator<LsmIterator> fusedLsm(std::move(lsm));
     if (fusedLsm.isValid()) {
         (void)fusedLsm.key();

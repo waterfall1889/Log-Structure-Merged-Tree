@@ -1,6 +1,8 @@
 #include "iterators/fusedIterator.h"
 #include "iterators/mergeIterator.h"
 #include "iterators/twoMergeIterator.h"
+#include "lsmStorageEngine/lsmIterator.cpp"
+#include "lsmStorageEngine/lsmStorageInner.cpp"
 #include "memTable/memTableIterator.cpp"
 #include "sst/sstIterator.cpp"
 
@@ -27,8 +29,8 @@ void instantiateTwoMergeIterator() {
             MergeIterator<MemTableIterator>::create({}),
             MergeIterator<SSTableIterator>::create({}));
     assigned = std::move(moved);
-    FusedIterator<TwoMergeIterator<MergeIterator<MemTableIterator>, MergeIterator<SSTableIterator>>>
-        fused(std::move(assigned));
+    auto lsm = LsmIterator::create(std::move(assigned), Bound::unbounded(), nullptr);
+    FusedIterator<LsmIterator> fused(std::move(lsm));
     fused.next();
     (void)fused.numActiveIterators();
 }
