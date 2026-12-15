@@ -16,6 +16,7 @@ set(FORMAT_FILES
     ${SOURCE_DIR}/src/memTable/memTableIterator.h
     ${SOURCE_DIR}/src/memTable/memTableIterator.cpp
     ${SOURCE_DIR}/src/iterators/mergeIterator.h
+    ${SOURCE_DIR}/src/iterators/twoMergeIterator.h
     ${SOURCE_DIR}/src/iterators/fusedIterator.h
     ${SOURCE_DIR}/src/lsmStorageEngine/lsmStorageOptions.h
     ${SOURCE_DIR}/src/lsmStorageEngine/lsmStorageState.h
@@ -48,6 +49,8 @@ set(FORMAT_FILES
     ${SOURCE_DIR}/test/sst/day4_sst_raii_check.cpp
     ${SOURCE_DIR}/test/block_cache/block_cache_test.cpp
     ${SOURCE_DIR}/test/block_cache/block_cache_raii_check.cpp
+    ${SOURCE_DIR}/test/read_path/day5_read_path_test.cpp
+    ${SOURCE_DIR}/test/read_path/day5_read_path_raii_check.cpp
 )
 
 execute_process(

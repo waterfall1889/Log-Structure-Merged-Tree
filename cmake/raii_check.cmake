@@ -12,6 +12,7 @@ set(TIDY_FILES
     ${SOURCE_DIR}/test/block/day3_block_raii_check.cpp
     ${SOURCE_DIR}/test/sst/day4_sst_raii_check.cpp
     ${SOURCE_DIR}/test/block_cache/block_cache_raii_check.cpp
+    ${SOURCE_DIR}/test/read_path/day5_read_path_raii_check.cpp
 )
 set(TIDY_FAILED FALSE)
 if(NOT TIDY_FILES)
