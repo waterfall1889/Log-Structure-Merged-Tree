@@ -8,6 +8,7 @@
 #include "block/blockIterator.h"
 #include "sst/sst.h"
 
+#include <cstddef>
 #include <cstdint>
 #include <memory>
 #include <optional>
@@ -21,8 +22,8 @@ class SSTableIterator {
     ~SSTableIterator() = default;
     SSTableIterator(const SSTableIterator&) = default;
     SSTableIterator& operator=(const SSTableIterator&) = default;
-    SSTableIterator(SSTableIterator&&) noexcept = default;
-    SSTableIterator& operator=(SSTableIterator&&) noexcept = default;
+    SSTableIterator(SSTableIterator&& other) noexcept;
+    SSTableIterator& operator=(SSTableIterator&& other) noexcept;
 
     // 定位到整张表的第一条。
     static SSTableIterator createAndSeekToFirst(std::shared_ptr<const SSTable> table);
@@ -48,6 +49,9 @@ class SSTableIterator {
 
     // 前进一条。当前块读完后加载下一块。已经无效时不动。
     void next();
+
+    // 未移走时恒为 1。移走后表指针为空，返回 0。
+    std::size_t numActiveIterators() const noexcept;
 
   private:
     // 读取第 idx 块，并让块迭代器停在它的第一条。

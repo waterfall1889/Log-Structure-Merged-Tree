@@ -2,15 +2,22 @@
 #include "iterators/mergeIterator.h"
 #include "lsmStorageEngine/lsmStorageInner.h"
 #include "memTable/memTable.h"
+#include "sst/blockCache.h"
+#include "sst/sst.h"
+#include "sst/sstBuilder.h"
+#include "sst/sstIterator.h"
 
 #include <atomic>
+#include <filesystem>
 #include <initializer_list>
 #include <iostream>
+#include <memory>
 #include <mutex>
 #include <span>
 #include <stdexcept>
 #include <string>
 #include <string_view>
+#include <system_error>
 #include <thread>
 #include <utility>
 #include <vector>
@@ -482,6 +489,109 @@ void testSnapshotIsolation() {
     CHECK(actual == expected);
 }
 
+void testSstMergeContract() {
+    struct RemoveFile {
+        std::filesystem::path path;
+        explicit RemoveFile(std::filesystem::path file) : path(std::move(file)) {}
+        RemoveFile(const RemoveFile&) = delete;
+        RemoveFile& operator=(const RemoveFile&) = delete;
+        RemoveFile(RemoveFile&&) = delete;
+        RemoveFile& operator=(RemoveFile&&) = delete;
+        ~RemoveFile() {
+            std::error_code error;
+            std::filesystem::remove(path, error);
+        }
+    };
+    const auto root = std::filesystem::temp_directory_path();
+    RemoveFile newestFile(root / "mini-lsm-prep-merge-new.sst");
+    RemoveFile middleFile(root / "mini-lsm-prep-merge-mid.sst");
+    RemoveFile oldestFile(root / "mini-lsm-prep-merge-old.sst");
+    auto cache = std::make_shared<BlockCache>(8);
+
+    auto build = [&](const std::filesystem::path& path, uint32_t id,
+                     std::initializer_list<std::pair<std::string_view, std::string_view>> rows) {
+        SSTBuilder builder(4096);
+        for (const auto& [key, value] : rows) {
+            CHECK(builder.add(bytes(key), bytes(value)));
+        }
+        return std::make_shared<SSTable>(builder.build(path.string(), id, cache));
+    };
+    auto newest = build(newestFile.path, 1, {{"a", "new"}, {"b", ""}, {"d", "from0"}});
+    auto middle = build(middleFile.path, 2, {{"a", "old"}, {"b", "from1"}, {"c", "from1"}});
+    auto oldest = build(oldestFile.path, 3, {{"b", "older"}, {"c", "older"}, {"e", "from2"}});
+
+    {
+        auto iter = SSTableIterator::createAndSeekToFirst(newest);
+        CHECK(iter.isValid());
+        CHECK(iter.numActiveIterators() == 1);
+        SSTableIterator moved = std::move(iter);
+        CHECK(moved.isValid());
+        CHECK(!iter.isValid());
+        CHECK(iter.numActiveIterators() == 0);
+        iter.next();
+        SSTableIterator assigned = SSTableIterator::createAndSeekToFirst(middle);
+        assigned = std::move(moved);
+        CHECK(!moved.isValid());
+        CHECK(moved.numActiveIterators() == 0);
+        moved.next();
+        CHECK(assigned.isValid());
+    }
+
+    auto makeIter = [](const std::shared_ptr<SSTable>& table) {
+        return std::make_unique<SSTableIterator>(SSTableIterator::createAndSeekToFirst(table));
+    };
+    {
+        std::vector<std::unique_ptr<SSTableIterator>> iters;
+        iters.push_back(makeIter(newest));
+        auto merged = MergeIterator<SSTableIterator>::create(std::move(iters));
+        MergeIterator<SSTableIterator> moved = std::move(merged);
+        CHECK(moved.isValid());
+        CHECK(!merged.isValid());
+        CHECK(merged.numActiveIterators() == 0);
+        merged.next();
+        MergeIterator<SSTableIterator> assigned = MergeIterator<SSTableIterator>::create({});
+        assigned = std::move(moved);
+        CHECK(!moved.isValid());
+        CHECK(moved.numActiveIterators() == 0);
+        moved.next();
+        CHECK(assigned.isValid());
+    }
+
+    std::vector<std::unique_ptr<SSTableIterator>> iters;
+    iters.push_back(makeIter(newest));
+    iters.push_back(makeIter(middle));
+    iters.push_back(makeIter(oldest));
+    auto merged = MergeIterator<SSTableIterator>::create(std::move(iters));
+    CHECK(merged.numActiveIterators() == 3);
+
+    std::vector<Row> rows;
+    std::vector<std::size_t> active{merged.numActiveIterators()};
+    while (merged.isValid()) {
+        rows.emplace_back(std::vector<uint8_t>(merged.key().begin(), merged.key().end()),
+                          std::vector<uint8_t>(merged.value().begin(), merged.value().end()));
+        merged.next();
+        active.push_back(merged.numActiveIterators());
+    }
+    CHECK(rows.size() == 5);
+    CHECK(rows[0] == row("a", "new"));
+    CHECK(rows[1] == row("b", ""));
+    CHECK(rows[2] == row("c", "from1"));
+    CHECK(rows[3] == row("d", "from0"));
+    CHECK(rows[4] == row("e", "from2"));
+    CHECK(active.front() == 3);
+    CHECK(active.back() == 0);
+    bool decreased = false;
+    for (std::size_t index = 1; index < active.size(); ++index) {
+        CHECK(active[index] <= active[index - 1]);
+        if (active[index] < active[index - 1]) {
+            decreased = true;
+        }
+    }
+    CHECK(decreased);
+    CHECK(!merged.isValid());
+    merged.next();
+}
+
 void run(const char* name, void (*fn)()) {
     try {
         fn();
@@ -501,5 +611,6 @@ int main() {
     run("fused", testFused);
     run("engine scan", testEngineScan);
     run("snapshot isolation", testSnapshotIsolation);
+    run("sst merge contract", testSstMergeContract);
     return gFailed == 0 ? 0 : 1;
 }

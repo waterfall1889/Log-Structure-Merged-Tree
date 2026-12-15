@@ -9,8 +9,8 @@
 
 LsmIterator::LsmIterator(LsmIteratorInner inner, Bound endBound,
                          std::shared_ptr<const LsmStorageState> snapshot)
-    : inner_(std::move(inner)), end_bound_(std::move(endBound)), is_valid_(false),
-      snapshot_(std::move(snapshot)) {}
+    : snapshot_(std::move(snapshot)), inner_(std::move(inner)), end_bound_(std::move(endBound)),
+      is_valid_(false) {}
 
 LsmIterator LsmIterator::create(LsmIteratorInner inner, Bound endBound,
                                 std::shared_ptr<const LsmStorageState> snapshot) {

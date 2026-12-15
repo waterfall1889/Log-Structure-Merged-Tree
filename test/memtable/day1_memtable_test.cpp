@@ -309,6 +309,156 @@ void testConcurrent() {
     }
 }
 
+template <typename Exception, typename Fn> void expectThrow(Fn&& fn) {
+    try {
+        fn();
+    } catch (const Exception&) {
+        return;
+    } catch (const std::exception& ex) {
+        throw std::runtime_error(std::string("unexpected exception: ") + ex.what());
+    }
+    throw std::runtime_error("expected exception was not thrown");
+}
+
+void testAddL0Sstable() {
+    struct RemoveFile {
+        std::filesystem::path path;
+        explicit RemoveFile(std::filesystem::path file) : path(std::move(file)) {}
+        RemoveFile(const RemoveFile&) = delete;
+        RemoveFile& operator=(const RemoveFile&) = delete;
+        RemoveFile(RemoveFile&&) = delete;
+        RemoveFile& operator=(RemoveFile&&) = delete;
+        ~RemoveFile() {
+            std::error_code error;
+            std::filesystem::remove(path, error);
+        }
+    };
+
+    auto storage = LsmStorageInner::open("prep-l0", LsmStorageOptions::defaultForWeek1Test());
+    const auto before = storage->stateSnapshot();
+    expectThrow<std::invalid_argument>([&] { storage->addL0Sstable(nullptr); });
+    CHECK(storage->stateSnapshot().get() == before.get());
+    CHECK(before->l0_sstables.empty());
+
+    const auto root = std::filesystem::temp_directory_path();
+    RemoveFile firstFile(root / "mini-lsm-prep-l0-1.sst");
+    RemoveFile secondFile(root / "mini-lsm-prep-l0-2.sst");
+    RemoveFile thirdFile(root / "mini-lsm-prep-l0-3.sst");
+    RemoveFile duplicateFile(root / "mini-lsm-prep-l0-dup.sst");
+    auto cache = storage->blockCache();
+
+    auto build = [&](const std::filesystem::path& path, uint32_t id, std::string_view key) {
+        SSTBuilder builder(4096);
+        CHECK(builder.add(bytes(key), bytes("value")));
+        return std::make_shared<const SSTable>(builder.build(path.string(), id, cache));
+    };
+
+    const uint32_t firstId = storage->nextSstId();
+    const uint32_t secondId = storage->nextSstId();
+    const uint32_t thirdId = storage->nextSstId();
+    storage->addL0Sstable(build(firstFile.path, firstId, "a"));
+    storage->addL0Sstable(build(secondFile.path, secondId, "b"));
+    storage->addL0Sstable(build(thirdFile.path, thirdId, "c"));
+
+    const auto mounted = storage->stateSnapshot();
+    CHECK(before->l0_sstables.empty());
+    CHECK(before->sstables.empty());
+    CHECK(before.get() != mounted.get());
+    CHECK(mounted->l0_sstables.size() == 3);
+    CHECK(mounted->l0_sstables[0] == thirdId);
+    CHECK(mounted->l0_sstables[1] == secondId);
+    CHECK(mounted->l0_sstables[2] == firstId);
+    CHECK(mounted->sstables.at(firstId)->sstId() == firstId);
+    CHECK(mounted->sstables.at(secondId)->sstId() == secondId);
+    CHECK(mounted->sstables.at(thirdId)->sstId() == thirdId);
+    CHECK(std::vector<uint8_t>(mounted->sstables.at(firstId)->firstKey().begin(),
+                               mounted->sstables.at(firstId)->firstKey().end()) == bytes("a"));
+
+    const auto l0BeforeDuplicate = mounted->l0_sstables;
+    expectThrow<std::invalid_argument>(
+        [&] { storage->addL0Sstable(build(duplicateFile.path, secondId, "z")); });
+    const auto afterDuplicate = storage->stateSnapshot();
+    CHECK(afterDuplicate.get() == mounted.get());
+    CHECK(afterDuplicate->l0_sstables == l0BeforeDuplicate);
+    CHECK(afterDuplicate->sstables.size() == 3);
+
+    LsmStorageOptions options = LsmStorageOptions::defaultForWeek1Test();
+    options.target_sst_size = 1;
+    auto busy = LsmStorageInner::open("prep-l0-busy", options);
+    struct RemoveList {
+        std::mutex mutex;
+        std::vector<std::filesystem::path> paths;
+        ~RemoveList() {
+            for (const std::filesystem::path& path : paths) {
+                std::error_code error;
+                std::filesystem::remove(path, error);
+            }
+        }
+    } files;
+    std::atomic<int> errors{0};
+    std::atomic<bool> go{false};
+    std::vector<std::thread> threads;
+    for (int writer = 0; writer < 2; ++writer) {
+        threads.emplace_back([&, writer] {
+            while (!go.load(std::memory_order_acquire)) {
+                std::this_thread::yield();
+            }
+            try {
+                for (int step = 0; step < 3; ++step) {
+                    const auto path = root / ("mini-lsm-prep-l0-busy-" + std::to_string(writer) +
+                                              "-" + std::to_string(step) + ".sst");
+                    {
+                        std::lock_guard lock(files.mutex);
+                        files.paths.push_back(path);
+                    }
+                    const uint32_t id = busy->nextSstId();
+                    SSTBuilder builder(4096);
+                    const auto key = keyOf(static_cast<uint32_t>(writer * 10 + step + 1));
+                    if (!builder.add(key, bytes("v"))) {
+                        errors.fetch_add(1, std::memory_order_relaxed);
+                        return;
+                    }
+                    busy->addL0Sstable(std::make_shared<const SSTable>(
+                        builder.build(path.string(), id, busy->blockCache())));
+                    (void)busy->stateSnapshot();
+                }
+            } catch (const std::exception&) {
+                errors.fetch_add(1, std::memory_order_relaxed);
+            }
+        });
+    }
+    for (int writer = 0; writer < 2; ++writer) {
+        threads.emplace_back([&, writer] {
+            while (!go.load(std::memory_order_acquire)) {
+                std::this_thread::yield();
+            }
+            try {
+                for (int step = 0; step < 8; ++step) {
+                    const auto key = keyOf(static_cast<uint32_t>(1000 + writer * 20 + step));
+                    busy->put(key, bytes("p"));
+                    (void)busy->get(key);
+                    (void)busy->stateSnapshot();
+                }
+            } catch (const std::exception&) {
+                errors.fetch_add(1, std::memory_order_relaxed);
+            }
+        });
+    }
+    go.store(true, std::memory_order_release);
+    for (std::thread& thread : threads) {
+        thread.join();
+    }
+    CHECK(errors.load() == 0);
+    const auto busyState = busy->stateSnapshot();
+    CHECK(busyState->l0_sstables.size() == 6);
+    CHECK(busyState->sstables.size() == 6);
+    for (uint32_t id : busyState->l0_sstables) {
+        CHECK(busyState->sstables.contains(id));
+        CHECK(busyState->sstables.at(id)->sstId() == id);
+    }
+    CHECK(!busyState->imm_memtables.empty());
+}
+
 void run(const char* name, void (*fn)()) {
     try {
         fn();
@@ -329,5 +479,6 @@ int main() {
     run("manual freeze", testManualFreeze);
     run("auto freeze", testAutoFreeze);
     run("concurrent", testConcurrent);
+    run("l0 mount", testAddL0Sstable);
     return gFailed == 0 ? 0 : 1;
 }

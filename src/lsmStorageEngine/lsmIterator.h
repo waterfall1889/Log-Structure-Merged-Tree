@@ -37,8 +37,9 @@ class LsmIterator {
 
     void moveToNonDelete();
 
+    // 快照声明在内部迭代器之前，析构时后释放，保证磁盘迭代器先结束。
+    std::shared_ptr<const LsmStorageState> snapshot_;
     LsmIteratorInner inner_;
     Bound end_bound_;
     bool is_valid_{false};
-    std::shared_ptr<const LsmStorageState> snapshot_;
 };

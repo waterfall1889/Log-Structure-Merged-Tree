@@ -56,6 +56,9 @@ class LsmStorageInner {
     // 引擎持有的块缓存。Day 5/6 打开 SST 时传给 SSTable。
     std::shared_ptr<BlockCache> blockCache() const noexcept;
 
+    // 测试和 Day 5 把一张已经写好的 L0 表挂进当前快照。下标 0 是最新的表。
+    void addL0Sstable(std::shared_ptr<const SSTable> table);
+
   private:
     mutable std::shared_mutex state_rwlock_;
     std::shared_ptr<const LsmStorageState> state_;

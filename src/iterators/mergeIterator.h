@@ -21,8 +21,8 @@ template <typename I> class MergeIterator {
 
     MergeIterator(const MergeIterator&) = delete;
     MergeIterator& operator=(const MergeIterator&) = delete;
-    MergeIterator(MergeIterator&&) noexcept = default;
-    MergeIterator& operator=(MergeIterator&&) noexcept = default;
+    MergeIterator(MergeIterator&& other) noexcept;
+    MergeIterator& operator=(MergeIterator&& other) noexcept;
     ~MergeIterator() = default;
 
     bool isValid() const noexcept;
@@ -71,8 +71,26 @@ MergeIterator<I> MergeIterator<I>::create(std::vector<std::unique_ptr<I>> iters)
     return result;
 }
 
+template <typename I>
+MergeIterator<I>::MergeIterator(MergeIterator&& other) noexcept
+    : heap_(std::move(other.heap_)), current_(std::move(other.current_)) {
+    other.current_.reset();
+    other.heap_.clear();
+}
+
+template <typename I>
+MergeIterator<I>& MergeIterator<I>::operator=(MergeIterator&& other) noexcept {
+    if (this != &other) {
+        heap_ = std::move(other.heap_);
+        current_ = std::move(other.current_);
+        other.current_.reset();
+        other.heap_.clear();
+    }
+    return *this;
+}
+
 template <typename I> bool MergeIterator<I>::isValid() const noexcept {
-    return current_.has_value() && current_->iter->isValid();
+    return current_.has_value() && current_->iter != nullptr && current_->iter->isValid();
 }
 
 template <typename I> std::span<const uint8_t> MergeIterator<I>::key() const {
@@ -127,9 +145,11 @@ template <typename I> void MergeIterator<I>::next() {
 template <typename I> std::size_t MergeIterator<I>::numActiveIterators() const noexcept {
     std::size_t total = 0;
     for (const HeapWrapper& item : heap_) {
-        total += item.iter->numActiveIterators();
+        if (item.iter != nullptr) {
+            total += item.iter->numActiveIterators();
+        }
     }
-    if (current_.has_value()) {
+    if (current_.has_value() && current_->iter != nullptr) {
         total += current_->iter->numActiveIterators();
     }
     return total;

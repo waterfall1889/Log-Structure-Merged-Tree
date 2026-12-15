@@ -13,6 +13,29 @@ SSTableIterator::SSTableIterator(std::shared_ptr<const SSTable> table)
     seekToFirst();
 }
 
+SSTableIterator::SSTableIterator(SSTableIterator&& other) noexcept
+    : table_(std::move(other.table_)), block_idx_(other.block_idx_),
+      current_block_(std::move(other.current_block_)), block_iter_(std::move(other.block_iter_)) {
+    other.block_iter_.reset();
+    other.current_block_.reset();
+    other.table_.reset();
+    other.block_idx_ = 0;
+}
+
+SSTableIterator& SSTableIterator::operator=(SSTableIterator&& other) noexcept {
+    if (this != &other) {
+        table_ = std::move(other.table_);
+        block_idx_ = other.block_idx_;
+        current_block_ = std::move(other.current_block_);
+        block_iter_ = std::move(other.block_iter_);
+        other.block_iter_.reset();
+        other.current_block_.reset();
+        other.table_.reset();
+        other.block_idx_ = 0;
+    }
+    return *this;
+}
+
 SSTableIterator SSTableIterator::createAndSeekToFirst(std::shared_ptr<const SSTable> table) {
     return SSTableIterator(std::move(table));
 }
@@ -64,6 +87,13 @@ void SSTableIterator::seekToKey(std::span<const uint8_t> key) {
         return;
     }
     block_iter_.reset();
+}
+
+std::size_t SSTableIterator::numActiveIterators() const noexcept {
+    if (!table_) {
+        return 0;
+    }
+    return 1;
 }
 
 void SSTableIterator::next() {

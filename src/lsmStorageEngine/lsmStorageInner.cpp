@@ -2,6 +2,8 @@
 
 #include "lsmStorageEngine/lsmStorageInner.h"
 
+#include "sst/sst.h"
+
 #include <stdexcept>
 #include <utility>
 
@@ -17,6 +19,22 @@ std::shared_ptr<LsmStorageInner> LsmStorageInner::open(const std::filesystem::pa
 
 std::shared_ptr<BlockCache> LsmStorageInner::blockCache() const noexcept {
     return block_cache_;
+}
+
+void LsmStorageInner::addL0Sstable(std::shared_ptr<const SSTable> table) {
+    if (!table) {
+        throw std::invalid_argument("SSTable must not be null");
+    }
+    std::unique_lock<std::mutex> stateLock(state_lock_);
+    std::unique_lock<std::shared_mutex> writeGuard(state_rwlock_);
+    const uint32_t sstId = table->sstId();
+    if (state_->sstables.contains(sstId)) {
+        throw std::invalid_argument("duplicate SST ID");
+    }
+    auto newState = std::make_shared<LsmStorageState>(*state_);
+    newState->l0_sstables.insert(newState->l0_sstables.begin(), sstId);
+    newState->sstables.emplace(sstId, std::move(table));
+    state_ = std::move(newState);
 }
 
 uint32_t LsmStorageInner::nextSstId() noexcept {
