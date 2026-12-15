@@ -97,6 +97,9 @@ void LsmStorageInner::forceFreezeMemtable(const std::unique_lock<std::mutex>& st
 }
 
 std::optional<std::vector<uint8_t>> LsmStorageInner::get(std::span<const uint8_t> key) const {
+    if (key.empty()) {
+        return std::nullopt;
+    }
     std::shared_ptr<const LsmStorageState> snapshot;
     {
         std::shared_lock guard(state_rwlock_);
@@ -114,6 +117,20 @@ std::optional<std::vector<uint8_t>> LsmStorageInner::get(std::span<const uint8_t
                 return std::nullopt;
             }
             return found;
+        }
+    }
+    for (const uint32_t sstId : snapshot->l0_sstables) {
+        const auto found = snapshot->sstables.find(sstId);
+        if (found == snapshot->sstables.end() || !found->second) {
+            throw std::logic_error("L0 SSTable missing from snapshot");
+        }
+        const auto iter = SSTableIterator::createAndSeekToKey(found->second, key);
+        if (iter.isValid() && compareKeys(iter.key(), key) == 0) {
+            const auto value = iter.value();
+            if (value.empty()) {
+                return std::nullopt;
+            }
+            return std::vector<uint8_t>(value.begin(), value.end());
         }
     }
     return std::nullopt;

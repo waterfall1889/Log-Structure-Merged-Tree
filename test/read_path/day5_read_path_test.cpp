@@ -510,6 +510,164 @@ void testStorageScanSnapshotIsolationWithL0() {
           (std::vector<Row>{row("c", "override-c"), row("d", "new-d"), row("e", "mem-e")}));
 }
 
+void testStorageGetAcrossMemtableAndL0() {
+    const auto root = std::filesystem::temp_directory_path();
+    RemoveFile sstFile1(root / "mini-lsm-day5-task3-10.sst");
+    RemoveFile sstFile2(root / "mini-lsm-day5-task3-11.sst");
+    RemoveFile shortCircuitOld(root / "mini-lsm-day5-task3-sc-old.sst");
+    RemoveFile shortCircuitNew(root / "mini-lsm-day5-task3-sc-new.sst");
+
+    auto storage =
+        LsmStorageInner::open(root / "day5-task3-get", LsmStorageOptions::defaultForWeek1Test());
+    storage->put(bytes("1"), bytes("233"));
+    storage->put(bytes("2"), bytes("2333"));
+    storage->put(bytes("00"), bytes("2333"));
+    {
+        std::unique_lock lock(storage->stateLock());
+        storage->forceFreezeMemtable(lock);
+    }
+    storage->put(bytes("3"), bytes("23333"));
+    storage->del(bytes("1"));
+
+    auto buildSst = [&](const std::filesystem::path& path, uint32_t id,
+                        std::initializer_list<Row> entries,
+                        const std::shared_ptr<BlockCache>& cache) {
+        SSTBuilder builder(4096);
+        for (const auto& [k, v] : entries) {
+            CHECK(builder.add(k, v));
+        }
+        return std::make_shared<const SSTable>(builder.build(path.string(), id, cache));
+    };
+
+    auto sst1 =
+        buildSst(sstFile1.path, 10,
+                 {row("0", "2333333"), row("00", "2333333"), row("10", "test"), row("4", "23")},
+                 storage->blockCache());
+    auto sst2 = buildSst(sstFile2.path, 11, {row("4", "")}, storage->blockCache());
+    storage->addL0Sstable(sst1);
+    storage->addL0Sstable(sst2);
+
+    auto expectGet = [&](std::string_view key, std::string_view expectedValue) {
+        const auto found = storage->get(bytes(key));
+        CHECK(found.has_value());
+        CHECK(*found == bytes(expectedValue));
+    };
+
+    expectGet("0", "2333333");
+    expectGet("00", "2333");
+    CHECK(!storage->get(bytes("1")).has_value());
+    expectGet("2", "2333");
+    expectGet("3", "23333");
+    expectGet("10", "test");
+    CHECK(!storage->get(bytes("4")).has_value());
+    CHECK(!storage->get(bytes("--")).has_value());
+    CHECK(!storage->get(bytes("01")).has_value());
+    CHECK(!storage->get(bytes("555")).has_value());
+    CHECK(!storage->get({}).has_value());
+
+    const std::size_t hitsBefore = storage->blockCache()->hitCount();
+    expectGet("10", "test");
+    CHECK(storage->blockCache()->hitCount() > hitsBefore);
+
+    storage->del(bytes("0"));
+    CHECK(!storage->get(bytes("0")).has_value());
+    storage->put(bytes("4"), bytes("revived"));
+    expectGet("4", "revived");
+
+    auto scStorage = LsmStorageInner::open(root / "day5-task3-short-circuit",
+                                           LsmStorageOptions::defaultForWeek1Test());
+    auto oldTable = buildSst(shortCircuitOld.path, 1, {row("a", "old"), row("b", "old")},
+                             scStorage->blockCache());
+    auto newTable =
+        buildSst(shortCircuitNew.path, 2, {row("a", "new"), row("b", "")}, scStorage->blockCache());
+    scStorage->addL0Sstable(oldTable);
+    scStorage->addL0Sstable(newTable);
+
+    const std::size_t missesBefore = scStorage->blockCache()->missCount();
+    const auto hitNew = scStorage->get(bytes("a"));
+    CHECK(hitNew.has_value() && *hitNew == bytes("new"));
+    CHECK(scStorage->blockCache()->missCount() == missesBefore + 1);
+    CHECK(!scStorage->get(bytes("b")).has_value());
+    CHECK(scStorage->blockCache()->missCount() == missesBefore + 1);
+}
+
+void testStorageGetMultiBlockAndConcurrent() {
+    const auto root = std::filesystem::temp_directory_path();
+    RemoveFile multiFile(root / "mini-lsm-day5-task3-multi.sst");
+    RemoveFile concFile(root / "mini-lsm-day5-task3-conc.sst");
+
+    auto storage =
+        LsmStorageInner::open(root / "day5-task3-multi", LsmStorageOptions::defaultForWeek1Test());
+    {
+        SSTBuilder builder(32);
+        CHECK(builder.add(bytes("k01"), bytes("val-01-padding-data")));
+        CHECK(builder.add(bytes("k03"), bytes("val-03-padding-data")));
+        CHECK(builder.add(bytes("k05"), bytes("val-05-padding-data")));
+        CHECK(builder.add(bytes("k07"), bytes("")));
+        CHECK(builder.add(bytes("k09"), bytes("val-09-padding-data")));
+        auto sst = std::make_shared<const SSTable>(
+            builder.build(multiFile.path.string(), storage->nextSstId(), storage->blockCache()));
+        CHECK(sst->numOfBlocks() >= 3);
+        storage->addL0Sstable(sst);
+    }
+
+    CHECK(storage->get(bytes("k01")) == bytes("val-01-padding-data"));
+    CHECK(storage->get(bytes("k03")) == bytes("val-03-padding-data"));
+    CHECK(storage->get(bytes("k05")) == bytes("val-05-padding-data"));
+    CHECK(!storage->get(bytes("k07")).has_value());
+    CHECK(storage->get(bytes("k09")) == bytes("val-09-padding-data"));
+    CHECK(!storage->get(bytes("k00")).has_value());
+    CHECK(!storage->get(bytes("k02")).has_value());
+    CHECK(!storage->get(bytes("k04")).has_value());
+    CHECK(!storage->get(bytes("k06")).has_value());
+    CHECK(!storage->get(bytes("k08")).has_value());
+    CHECK(!storage->get(bytes("k10")).has_value());
+
+    std::atomic<bool> done{false};
+    std::thread writer([&] {
+        SSTBuilder builder(32);
+        CHECK(builder.add(bytes("k03"), bytes("val-03-newer-sst")));
+        CHECK(builder.add(bytes("k05"), bytes("")));
+        auto newer = std::make_shared<const SSTable>(
+            builder.build(concFile.path.string(), storage->nextSstId(), storage->blockCache()));
+        storage->addL0Sstable(newer);
+        for (int index = 0; index < 20; ++index) {
+            storage->put(bytes("hot"), bytes("v" + std::to_string(index)));
+            if (index == 10) {
+                std::unique_lock lock(storage->stateLock());
+                storage->forceFreezeMemtable(lock);
+            }
+        }
+        done.store(true, std::memory_order_release);
+    });
+
+    std::vector<std::thread> readers;
+    readers.reserve(3);
+    for (int readerId = 0; readerId < 3; ++readerId) {
+        readers.emplace_back([&] {
+            while (!done.load(std::memory_order_acquire)) {
+                CHECK(storage->get(bytes("k01")) == bytes("val-01-padding-data"));
+                const auto v3 = storage->get(bytes("k03"));
+                CHECK(v3 == bytes("val-03-padding-data") || v3 == bytes("val-03-newer-sst"));
+                const auto v5 = storage->get(bytes("k05"));
+                CHECK(!v5.has_value() || v5 == bytes("val-05-padding-data"));
+                CHECK(!storage->get(bytes("k07")).has_value());
+                CHECK(storage->get(bytes("k09")) == bytes("val-09-padding-data"));
+                (void)storage->get(bytes("hot"));
+            }
+        });
+    }
+
+    writer.join();
+    for (std::thread& reader : readers) {
+        reader.join();
+    }
+
+    CHECK(storage->get(bytes("k03")) == bytes("val-03-newer-sst"));
+    CHECK(!storage->get(bytes("k05")).has_value());
+    CHECK(storage->get(bytes("hot")) == bytes("v19"));
+}
+
 void run(const char* name, void (*fn)()) {
     try {
         fn();
@@ -531,5 +689,7 @@ int main() {
     run("storage scan across memtable and l0", testStorageScanAcrossMemtableAndL0);
     run("storage scan end bound at seek position", testStorageScanEndBoundAtSeekPosition);
     run("storage scan snapshot isolation with l0", testStorageScanSnapshotIsolationWithL0);
+    run("storage get across memtable and l0", testStorageGetAcrossMemtableAndL0);
+    run("storage get multiblock and concurrent", testStorageGetMultiBlockAndConcurrent);
     return gFailed == 0 ? 0 : 1;
 }
