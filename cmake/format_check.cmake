@@ -23,6 +23,8 @@ set(FORMAT_FILES
     ${SOURCE_DIR}/src/lsmStorageEngine/lsmStorageState.cpp
     ${SOURCE_DIR}/src/lsmStorageEngine/lsmStorageInner.h
     ${SOURCE_DIR}/src/lsmStorageEngine/lsmStorageInner.cpp
+    ${SOURCE_DIR}/src/lsmStorageEngine/miniLsm.h
+    ${SOURCE_DIR}/src/lsmStorageEngine/miniLsm.cpp
     ${SOURCE_DIR}/src/lsmStorageEngine/lsmIterator.h
     ${SOURCE_DIR}/src/lsmStorageEngine/lsmIterator.cpp
     ${SOURCE_DIR}/src/block/block.h
@@ -51,6 +53,8 @@ set(FORMAT_FILES
     ${SOURCE_DIR}/test/block_cache/block_cache_raii_check.cpp
     ${SOURCE_DIR}/test/read_path/day5_read_path_test.cpp
     ${SOURCE_DIR}/test/read_path/day5_read_path_raii_check.cpp
+    ${SOURCE_DIR}/test/write_path/day6_write_path_test.cpp
+    ${SOURCE_DIR}/test/write_path/day6_write_path_raii_check.cpp
 )
 
 execute_process(

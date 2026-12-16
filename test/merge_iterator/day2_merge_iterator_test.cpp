@@ -45,6 +45,23 @@ void check(bool condition, const char* expression, int line) {
 
 #define CHECK(condition) check(static_cast<bool>(condition), #condition, __LINE__)
 
+struct TempDir {
+    std::filesystem::path path;
+    explicit TempDir(std::string_view name)
+        : path(std::filesystem::temp_directory_path() / ("mini-lsm-" + std::string(name))) {
+        std::error_code error;
+        std::filesystem::remove_all(path, error);
+    }
+    TempDir(const TempDir&) = delete;
+    TempDir& operator=(const TempDir&) = delete;
+    TempDir(TempDir&&) = delete;
+    TempDir& operator=(TempDir&&) = delete;
+    ~TempDir() {
+        std::error_code error;
+        std::filesystem::remove_all(path, error);
+    }
+};
+
 template <typename Iter> std::vector<Row> collect(Iter iter) {
     std::vector<Row> rows;
     while (iter.isValid()) {
@@ -113,7 +130,7 @@ class MockIterator {
 };
 
 void freeze(LsmStorageInner& storage) {
-    std::unique_lock lock(storage.stateLock());
+    std::unique_lock lock(storage.globalLock());
     storage.forceFreezeMemtable(lock);
 }
 
@@ -376,7 +393,8 @@ void testFused() {
 }
 
 void testEngineScan() {
-    auto storage = LsmStorageInner::open("day2-scan", LsmStorageOptions::defaultForWeek1Test());
+    TempDir scanDir("day2-scan");
+    auto storage = LsmStorageInner::open(scanDir.path, LsmStorageOptions::defaultForWeek1Test());
     storage->put(bytes("a"), bytes("a"));
     storage->put(bytes("b"), bytes("b"));
     storage->put(bytes("c"), bytes("c"));
@@ -403,22 +421,25 @@ void testEngineScan() {
     expectKeys(collect(storage->scan(Bound::excluded(bytes("b")), Bound::excluded(bytes("d")))),
                {"c"});
 
-    auto leading = LsmStorageInner::open("day2-leading", LsmStorageOptions::defaultForWeek1Test());
+    TempDir leadingDir("day2-leading");
+    auto leading = LsmStorageInner::open(leadingDir.path, LsmStorageOptions::defaultForWeek1Test());
     leading->put(bytes("a"), bytes("a"));
     leading->put(bytes("b"), bytes("b"));
     leading->put(bytes("c"), bytes("c"));
     leading->del(bytes("a"));
     expectKeys(collect(leading->scan(Bound::unbounded(), Bound::unbounded())), {"b", "c"});
 
-    auto middle = LsmStorageInner::open("day2-middle", LsmStorageOptions::defaultForWeek1Test());
+    TempDir middleDir("day2-middle");
+    auto middle = LsmStorageInner::open(middleDir.path, LsmStorageOptions::defaultForWeek1Test());
     middle->put(bytes("a"), bytes("a"));
     middle->put(bytes("b"), bytes("b"));
     middle->put(bytes("c"), bytes("c"));
     middle->del(bytes("b"));
     expectKeys(collect(middle->scan(Bound::unbounded(), Bound::unbounded())), {"a", "c"});
 
+    TempDir consecutiveDir("day2-consecutive");
     auto consecutive =
-        LsmStorageInner::open("day2-consecutive", LsmStorageOptions::defaultForWeek1Test());
+        LsmStorageInner::open(consecutiveDir.path, LsmStorageOptions::defaultForWeek1Test());
     consecutive->put(bytes("a"), bytes("a"));
     consecutive->put(bytes("b"), bytes("b"));
     consecutive->put(bytes("c"), bytes("c"));
@@ -427,16 +448,18 @@ void testEngineScan() {
     consecutive->del(bytes("c"));
     expectKeys(collect(consecutive->scan(Bound::unbounded(), Bound::unbounded())), {"a", "d"});
 
+    TempDir trailingDir("day2-trailing");
     auto trailing =
-        LsmStorageInner::open("day2-trailing", LsmStorageOptions::defaultForWeek1Test());
+        LsmStorageInner::open(trailingDir.path, LsmStorageOptions::defaultForWeek1Test());
     trailing->put(bytes("a"), bytes("a"));
     trailing->put(bytes("b"), bytes("b"));
     trailing->put(bytes("c"), bytes("c"));
     trailing->del(bytes("c"));
     expectKeys(collect(trailing->scan(Bound::unbounded(), Bound::unbounded())), {"a", "b"});
 
+    TempDir allTombstonesDir("day2-all-tombstones");
     auto allTombstones =
-        LsmStorageInner::open("day2-all-tombstones", LsmStorageOptions::defaultForWeek1Test());
+        LsmStorageInner::open(allTombstonesDir.path, LsmStorageOptions::defaultForWeek1Test());
     allTombstones->put(bytes("a"), bytes("a"));
     allTombstones->put(bytes("b"), bytes("b"));
     allTombstones->del(bytes("a"));
@@ -452,7 +475,8 @@ void testEngineScan() {
     }
     CHECK(threw);
 
-    auto layered = LsmStorageInner::open("day2-layered", LsmStorageOptions::defaultForWeek1Test());
+    TempDir layeredDir("day2-layered");
+    auto layered = LsmStorageInner::open(layeredDir.path, LsmStorageOptions::defaultForWeek1Test());
     layered->put(bytes("a"), bytes("old"));
     layered->put(bytes("b"), bytes("old"));
     freeze(*layered);
@@ -464,7 +488,8 @@ void testEngineScan() {
 }
 
 void testSnapshotIsolation() {
-    auto storage = LsmStorageInner::open("day2-snapshot", LsmStorageOptions::defaultForWeek1Test());
+    TempDir dir("day2-snapshot");
+    auto storage = LsmStorageInner::open(dir.path, LsmStorageOptions::defaultForWeek1Test());
     storage->put(bytes("a"), bytes("a"));
     storage->put(bytes("b"), bytes("b"));
     storage->put(bytes("c"), bytes("c"));
@@ -476,7 +501,7 @@ void testSnapshotIsolation() {
         for (int index = 0; index < 40; ++index) {
             storage->put(bytes("z"), bytes("zz"));
             storage->del(bytes("z"));
-            std::unique_lock lock(storage->stateLock());
+            std::unique_lock lock(storage->globalLock());
             storage->forceFreezeMemtable(lock);
             mutations.fetch_add(1, std::memory_order_relaxed);
         }

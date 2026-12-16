@@ -1,6 +1,6 @@
 // lsmStorageInner.h
-// 读路径先复制 shared_ptr 快照，马上放开 state_rwlock_。
-// 冻结在 state_lock_ 里二次检查，避免把刚换上的空表再冻一次。
+// 读路径先复制 state_ 目录清单指针，马上放开 tables_ptr_lock_。
+// 冻结、刷盘等全局结构变更先拿 global_lock_ 排队，再做二次检查。
 
 #pragma once
 
@@ -42,7 +42,12 @@ class LsmStorageInner {
     void del(std::span<const uint8_t> key);
 
     void tryFreeze(std::size_t estimatedSize);
-    void forceFreezeMemtable(const std::unique_lock<std::mutex>& stateLockObserver);
+    void forceFreezeMemtable(const std::unique_lock<std::mutex>& globalLockObserver);
+    void forceFlushNextImmMemtable();
+    void triggerFlush();
+
+    static std::filesystem::path pathOfSstStatic(const std::filesystem::path& path, uint32_t id);
+    std::filesystem::path pathOfSst(uint32_t id) const;
 
     // 命中墓碑立刻返回 nullopt，不再看更老的表。
     std::optional<std::vector<uint8_t>> get(std::span<const uint8_t> key) const;
@@ -50,7 +55,7 @@ class LsmStorageInner {
     // 快照在放锁之后才建迭代器。上界和墓碑由 LsmIterator 处理。
     FusedIterator<LsmIterator> scan(const Bound& lower, const Bound& upper) const;
 
-    std::mutex& stateLock() const noexcept;
+    std::mutex& globalLock() const noexcept;
     std::shared_ptr<const LsmStorageState> stateSnapshot() const;
 
     // 引擎持有的块缓存。Day 5/6 打开 SST 时传给 SSTable。
@@ -60,9 +65,9 @@ class LsmStorageInner {
     void addL0Sstable(std::shared_ptr<const SSTable> table);
 
   private:
-    mutable std::shared_mutex state_rwlock_;
+    mutable std::shared_mutex tables_ptr_lock_;
     std::shared_ptr<const LsmStorageState> state_;
-    mutable std::mutex state_lock_;
+    mutable std::mutex global_lock_;
     std::filesystem::path path_;
     LsmStorageOptions options_;
     std::shared_ptr<BlockCache> block_cache_;

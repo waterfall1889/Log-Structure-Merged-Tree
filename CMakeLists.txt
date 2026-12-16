@@ -17,6 +17,7 @@ set(LSM_ENGINE_SOURCES
     src/memTable/memTableIterator.cpp
     src/lsmStorageEngine/lsmStorageState.cpp
     src/lsmStorageEngine/lsmStorageInner.cpp
+    src/lsmStorageEngine/miniLsm.cpp
     src/lsmStorageEngine/lsmIterator.cpp
     src/block/block.cpp
     src/block/blockBuilder.cpp
@@ -102,6 +103,13 @@ add_memcheck(day5_read_path_test_memcheck)
 add_module_test(day5_read_path_test_tsan test/read_path/day5_read_path_test.cpp)
 add_tsan(day5_read_path_test_tsan)
 
+add_module_test(day6_write_path_test test/write_path/day6_write_path_test.cpp)
+add_asan(day6_write_path_test)
+add_module_test(day6_write_path_test_memcheck test/write_path/day6_write_path_test.cpp)
+add_memcheck(day6_write_path_test_memcheck)
+add_module_test(day6_write_path_test_tsan test/write_path/day6_write_path_test.cpp)
+add_tsan(day6_write_path_test_tsan)
+
 add_library(day1_memtable_raii_check OBJECT test/memtable/day1_memtable_raii_check.cpp)
 target_include_directories(day1_memtable_raii_check PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
 set_target_properties(day1_memtable_raii_check PROPERTIES EXCLUDE_FROM_ALL TRUE)
@@ -127,6 +135,10 @@ add_library(day5_read_path_raii_check OBJECT test/read_path/day5_read_path_raii_
 target_include_directories(day5_read_path_raii_check PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
 set_target_properties(day5_read_path_raii_check PROPERTIES EXCLUDE_FROM_ALL TRUE)
 
+add_library(day6_write_path_raii_check OBJECT test/write_path/day6_write_path_raii_check.cpp)
+target_include_directories(day6_write_path_raii_check PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
+set_target_properties(day6_write_path_raii_check PROPERTIES EXCLUDE_FROM_ALL TRUE)
+
 add_custom_target(modular-test
     COMMAND ${CMAKE_COMMAND}
         -DTEST_SANITIZER=$<TARGET_FILE:day1_memtable_test>
@@ -141,6 +153,8 @@ add_custom_target(modular-test
         -DTEST_MEMCHECK_5=$<TARGET_FILE:day4_sst_test_memcheck>
         -DTEST_SANITIZER_6=$<TARGET_FILE:day5_read_path_test>
         -DTEST_MEMCHECK_6=$<TARGET_FILE:day5_read_path_test_memcheck>
+        -DTEST_SANITIZER_7=$<TARGET_FILE:day6_write_path_test>
+        -DTEST_MEMCHECK_7=$<TARGET_FILE:day6_write_path_test_memcheck>
         -DVALGRIND=${VALGRIND_EXE}
         -P ${CMAKE_SOURCE_DIR}/cmake/modular_test.cmake
     DEPENDS
@@ -156,6 +170,8 @@ add_custom_target(modular-test
         day4_sst_test_memcheck
         day5_read_path_test
         day5_read_path_test_memcheck
+        day6_write_path_test
+        day6_write_path_test_memcheck
     COMMENT "模块测试：功能 + ASan/UBSan + Valgrind Memcheck"
     VERBATIM
 )
@@ -177,6 +193,7 @@ add_custom_target(raii-check
         -P ${CMAKE_SOURCE_DIR}/cmake/raii_check.cmake
     DEPENDS day1_memtable_raii_check day2_merge_iterator_raii_check day3_block_raii_check
             day4_sst_raii_check block_cache_raii_check day5_read_path_raii_check
+            day6_write_path_raii_check
     COMMENT "RAII 审查"
     VERBATIM
 )

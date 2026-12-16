@@ -309,14 +309,32 @@ void testNullCacheAndOutOfRange() {
 }
 
 void testEngineOwnsCache() {
+    struct TempDir {
+        std::filesystem::path path;
+        explicit TempDir(std::string_view name)
+            : path(std::filesystem::temp_directory_path() / ("mini-lsm-" + std::string(name))) {
+            std::error_code error;
+            std::filesystem::remove_all(path, error);
+        }
+        TempDir(const TempDir&) = delete;
+        TempDir& operator=(const TempDir&) = delete;
+        TempDir(TempDir&&) = delete;
+        TempDir& operator=(TempDir&&) = delete;
+        ~TempDir() {
+            std::error_code error;
+            std::filesystem::remove_all(path, error);
+        }
+    };
+    TempDir defaultDir("block-cache-default");
     auto defaults =
-        LsmStorageInner::open("block-cache-default", LsmStorageOptions::defaultForWeek1Test());
+        LsmStorageInner::open(defaultDir.path, LsmStorageOptions::defaultForWeek1Test());
     CHECK(defaults->blockCache());
     CHECK(defaults->blockCache()->capacity() == 1024);
 
+    TempDir customDir("block-cache-custom");
     LsmStorageOptions options = LsmStorageOptions::defaultForWeek1Test();
     options.block_cache_capacity = 8;
-    auto custom = LsmStorageInner::open("block-cache-custom", options);
+    auto custom = LsmStorageInner::open(customDir.path, options);
     CHECK(custom->blockCache());
     CHECK(custom->blockCache()->capacity() == 8);
     CHECK(custom->blockCache()->size() == 0);

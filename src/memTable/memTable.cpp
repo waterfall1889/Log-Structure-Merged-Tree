@@ -50,8 +50,11 @@ MemTableIterator MemTable::scan(const Bound& lower, const Bound& upper) const {
 }
 
 void MemTable::flush(SSTBuilder& builder) const {
-    std::shared_lock lock(rw_mutex_);
-    const auto entries = map_.scan(Bound::unbounded(), Bound::unbounded());
+    std::vector<std::pair<std::vector<uint8_t>, std::vector<uint8_t>>> entries;
+    {
+        std::shared_lock lock(rw_mutex_);
+        entries = map_.scan(Bound::unbounded(), Bound::unbounded());
+    }
     for (const auto& entry : entries) {
         if (!builder.add(entry.first, entry.second)) {
             throw std::runtime_error("failed to flush memtable entry");

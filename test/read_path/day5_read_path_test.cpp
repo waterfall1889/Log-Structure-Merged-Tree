@@ -350,7 +350,7 @@ void testStorageScanAcrossMemtableAndL0() {
     storage->put(bytes("2"), bytes("2333"));
     storage->put(bytes("00"), bytes("2333"));
     {
-        std::unique_lock lock(storage->stateLock());
+        std::unique_lock lock(storage->globalLock());
         storage->forceFreezeMemtable(lock);
     }
     storage->put(bytes("3"), bytes("23333"));
@@ -494,7 +494,7 @@ void testStorageScanSnapshotIsolationWithL0() {
         storage->del(bytes("b"));
         storage->put(bytes("e"), bytes("mem-e"));
         {
-            std::unique_lock lock(storage->stateLock());
+            std::unique_lock lock(storage->globalLock());
             storage->forceFreezeMemtable(lock);
         }
         mounted.store(true, std::memory_order_release);
@@ -523,7 +523,7 @@ void testStorageGetAcrossMemtableAndL0() {
     storage->put(bytes("2"), bytes("2333"));
     storage->put(bytes("00"), bytes("2333"));
     {
-        std::unique_lock lock(storage->stateLock());
+        std::unique_lock lock(storage->globalLock());
         storage->forceFreezeMemtable(lock);
     }
     storage->put(bytes("3"), bytes("23333"));
@@ -634,7 +634,7 @@ void testStorageGetMultiBlockAndConcurrent() {
         for (int index = 0; index < 20; ++index) {
             storage->put(bytes("hot"), bytes("v" + std::to_string(index)));
             if (index == 10) {
-                std::unique_lock lock(storage->stateLock());
+                std::unique_lock lock(storage->globalLock());
                 storage->forceFreezeMemtable(lock);
             }
         }

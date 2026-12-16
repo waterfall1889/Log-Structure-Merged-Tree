@@ -39,6 +39,23 @@ void check(bool condition, const char* expression, int line) {
 
 #define CHECK(condition) check(static_cast<bool>(condition), #condition, __LINE__)
 
+struct TempDir {
+    std::filesystem::path path;
+    explicit TempDir(std::string_view name)
+        : path(std::filesystem::temp_directory_path() / ("mini-lsm-" + std::string(name))) {
+        std::error_code error;
+        std::filesystem::remove_all(path, error);
+    }
+    TempDir(const TempDir&) = delete;
+    TempDir& operator=(const TempDir&) = delete;
+    TempDir(TempDir&&) = delete;
+    TempDir& operator=(TempDir&&) = delete;
+    ~TempDir() {
+        std::error_code error;
+        std::filesystem::remove_all(path, error);
+    }
+};
+
 template <typename Fn> void expectInvalid(Fn&& fn) {
     try {
         fn();
@@ -130,7 +147,8 @@ void testFlush() {
 }
 
 void testEngineBasic() {
-    auto storage = LsmStorageInner::open("day1-basic", LsmStorageOptions::defaultForWeek1Test());
+    TempDir dir("day1-basic");
+    auto storage = LsmStorageInner::open(dir.path, LsmStorageOptions::defaultForWeek1Test());
     expectInvalid([&] { storage->put({}, bytes("v")); });
     expectInvalid([&] { storage->put(bytes("k"), {}); });
     expectInvalid([&] { storage->del({}); });
@@ -151,11 +169,11 @@ void testEngineBasic() {
 }
 
 void testCrossTableTombstone() {
-    auto storage =
-        LsmStorageInner::open("day1-tombstone", LsmStorageOptions::defaultForWeek1Test());
+    TempDir dir("day1-tombstone");
+    auto storage = LsmStorageInner::open(dir.path, LsmStorageOptions::defaultForWeek1Test());
     storage->put(bytes("k"), bytes("v1"));
     {
-        std::unique_lock lock(storage->stateLock());
+        std::unique_lock lock(storage->globalLock());
         storage->forceFreezeMemtable(lock);
     }
     storage->del(bytes("k"));
@@ -167,21 +185,22 @@ void testCrossTableTombstone() {
 }
 
 void testManualFreeze() {
-    auto storage = LsmStorageInner::open("day1-manual", LsmStorageOptions::defaultForWeek1Test());
+    TempDir dir("day1-manual");
+    auto storage = LsmStorageInner::open(dir.path, LsmStorageOptions::defaultForWeek1Test());
     {
         std::mutex other;
         std::unique_lock wrong(other);
         expectInvalid([&] { storage->forceFreezeMemtable(wrong); });
     }
     {
-        std::unique_lock unlocked(storage->stateLock(), std::defer_lock);
+        std::unique_lock unlocked(storage->globalLock(), std::defer_lock);
         expectInvalid([&] { storage->forceFreezeMemtable(unlocked); });
     }
 
     storage->put(bytes("old"), bytes("1"));
     storage->put(bytes("mid"), bytes("1"));
     {
-        std::unique_lock lock(storage->stateLock());
+        std::unique_lock lock(storage->globalLock());
         storage->forceFreezeMemtable(lock);
     }
     auto snapshot = storage->stateSnapshot();
@@ -195,7 +214,7 @@ void testManualFreeze() {
     storage->put(bytes("mid"), bytes("2"));
     storage->put(bytes("new"), bytes("3"));
     {
-        std::unique_lock lock(storage->stateLock());
+        std::unique_lock lock(storage->globalLock());
         storage->forceFreezeMemtable(lock);
     }
     snapshot = storage->stateSnapshot();
@@ -210,9 +229,10 @@ void testManualFreeze() {
 }
 
 void testAutoFreeze() {
+    TempDir dir("day1-auto");
     LsmStorageOptions options = LsmStorageOptions::defaultForWeek1Test();
     options.target_sst_size = 1024;
-    auto storage = LsmStorageInner::open("day1-auto", options);
+    auto storage = LsmStorageInner::open(dir.path, options);
     const std::vector<uint8_t> value(124, static_cast<uint8_t>('x'));
     for (uint32_t index = 1; index <= 24; ++index) {
         storage->put(keyOf(index), value);
@@ -235,9 +255,10 @@ void testAutoFreeze() {
 }
 
 void testConcurrent() {
+    TempDir dir("day1-concurrent");
     LsmStorageOptions options = LsmStorageOptions::defaultForWeek1Test();
     options.target_sst_size = 64;
-    auto storage = LsmStorageInner::open("day1-concurrent", options);
+    auto storage = LsmStorageInner::open(dir.path, options);
     constexpr int kWriters = 4;
     constexpr int kReaders = 4;
     constexpr int kOps = 20;
@@ -334,7 +355,8 @@ void testAddL0Sstable() {
         }
     };
 
-    auto storage = LsmStorageInner::open("prep-l0", LsmStorageOptions::defaultForWeek1Test());
+    TempDir dir("prep-l0");
+    auto storage = LsmStorageInner::open(dir.path, LsmStorageOptions::defaultForWeek1Test());
     const auto before = storage->stateSnapshot();
     expectThrow<std::invalid_argument>([&] { storage->addL0Sstable(nullptr); });
     CHECK(storage->stateSnapshot().get() == before.get());
@@ -382,9 +404,10 @@ void testAddL0Sstable() {
     CHECK(afterDuplicate->l0_sstables == l0BeforeDuplicate);
     CHECK(afterDuplicate->sstables.size() == 3);
 
+    TempDir busyDir("prep-l0-busy");
     LsmStorageOptions options = LsmStorageOptions::defaultForWeek1Test();
     options.target_sst_size = 1;
-    auto busy = LsmStorageInner::open("prep-l0-busy", options);
+    auto busy = LsmStorageInner::open(busyDir.path, options);
     struct RemoveList {
         std::mutex mutex;
         std::vector<std::filesystem::path> paths;

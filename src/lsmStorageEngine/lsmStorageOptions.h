@@ -15,4 +15,10 @@ struct LsmStorageOptions {
     static LsmStorageOptions defaultForWeek1Test() {
         return LsmStorageOptions{};
     }
+
+    static LsmStorageOptions defaultForWeek1Day6Test() {
+        LsmStorageOptions options{};
+        options.num_memtable_limit = 2;
+        return options;
+    }
 };
