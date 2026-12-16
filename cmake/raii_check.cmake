@@ -14,6 +14,7 @@ set(TIDY_FILES
     ${SOURCE_DIR}/test/block_cache/block_cache_raii_check.cpp
     ${SOURCE_DIR}/test/read_path/day5_read_path_raii_check.cpp
     ${SOURCE_DIR}/test/write_path/day6_write_path_raii_check.cpp
+    ${SOURCE_DIR}/test/bloom/day7_bloom_raii_check.cpp
 )
 set(TIDY_FAILED FALSE)
 if(NOT TIDY_FILES)

@@ -85,3 +85,49 @@
 - **全部审查通过**：
   - `./test/write_path/run_day6_write_path.sh`：`format-check`、`raii-check`、ASan/UBSan、Valgrind Memcheck（0 errors / 0 leaks）、TSan 全部通过。
   - `cmake --build build --target modular-test`：Week 1 全部 7 个模块（Day 1 ~ Day 6 + BlockCache）的 ASan/UBSan 与 Valgrind Memcheck 全部通过。
+
+---
+
+## Day 7：SST 优化（Bloom Filter 与块内键前缀压缩）
+
+今天完成 Week 1 的两项核心存储与读路径优化：为 SSTable 增加布隆过滤器并接入 `get` 路径（Task 1 + Task 2），以及在 Block 格式中实现相对首键的键前缀压缩编解码（Task 3）。两项优化均不改变任何逻辑查询结果，显著降低点查磁盘 I/O 与共享前缀键的存储空间。
+
+### Task 1：Bloom Filter 核心实现（`src/sst/bloom.h/.cpp`）
+
+- **哈希函数**：零外部依赖实现确定性 32 位哈希 `MurmurHash3_x86_32`（按字节手动拼装小端整数，避免未对齐访问），确保建表与点查算出一致的 `uint32_t` 哈希值。
+- **参数与位数组构造**：
+  - `bloomBitsPerKey(entries, fpr)` 按 $\lceil -\ln(\text{fpr}) / (\ln 2)^2 \rceil$ 计算每键比特数（`fpr = 0.01` 时得 `10`），拒绝不在 $(0, 1)$ 范围内的非法假阳性率。
+  - `buildFromKeyHashes(keyHashes, bitsPerKey)` 计算探测次数 $k = \text{clamp}(\lfloor \text{bitsPerKey} \times 0.69 \rfloor,\ 1,\ 30)$（`10` 对应 $k = 6$），位数组最小 64 bit 并向上 8 bit 对齐。采用 RocksDB 单哈希循环步长技巧（`delta = rotl32(h, 15)`，`h += delta`）模拟 $k$ 次哈希置位。
+- **探查与编解码**：
+  - `mayContain(hash)` 按同一 `delta` 检查 $k$ 位，任意一位为 `0` 即返回 `false`（一定不存在，绝无假阴性）；全 `1` 或 `k > 30` 保守返回 `true`。
+  - 编码格式为 `[filter 字节数组 | k (1 字节)]`，解码时拦截长度不足 2 字节的截断数据。
+
+### Task 2：SST 文件格式升级与 `get` 读路径集成
+
+- **新文件尾部布局**：
+  `| data blocks ... | block metas | meta_offset (u32) | bloom filter | bloom_offset (u32) |`
+- **`SSTBuilder`**（`src/sst/sstBuilder.h/.cpp`）：`add` 成功收下键时记录 `Bloom::hashKey(key)`；`build` 在写入 `meta_offset` 后，以 `fpr = 0.01` 构建并编码 `Bloom` 追加到文件尾，再写入大端 `bloom_offset`。
+- **`SSTable::open`**（`src/sst/sst.h/.cpp`）：校验文件至少 8 字节，先读末尾 4 字节定位并解码 `Bloom` 常驻内存，再读 `[bloom_offset - 4, bloom_offset)` 得到 `meta_offset` 并解码块元数据，严格校验两处偏移边界。
+- **`LsmStorageInner::get`**（`src/lsmStorageEngine/lsmStorageInner.cpp`）：进入 L0 循环前仅算一次 `keyHash = Bloom::hashKey(key)`；对每张 L0 SST 先执行 `keyWithin` 键范围过滤，再执行 `table->mayContainHash(keyHash)` 布隆过滤，不命中直接跳过，避免重叠 L0 SST 上的无效读块与缓存污染。
+
+### Task 3：Block 键前缀压缩编解码（`src/block/*`）
+
+- **新条目格式**：
+  `| key_overlap_len (u16) | rest_key_len (u16) | rest_key | value_len (u16) | value |`
+  - 每个键相对**当前块第一个键（`first_key_`）**计算公共前缀长度 `key_overlap_len`，仅存储后缀 `rest_key`。
+  - 因为所有条目都相对首键编码而非前一条键，定位任意下标无需顺序解码前面所有条目，保留 $O(\log N)$ 块内二分查找能力。
+- **`Block::decode`**（`src/block/block.cpp`）：严格校验首条目的 `overlapLen == 0 && restKeyLen > 0`，后续条目的 `overlapLen <= firstKeyLen` 且还原键长非零，以及值长度不越界。
+- **`BlockIterator`**（`src/block/blockIterator.h/.cpp`）：构造时缓存一次 `first_key_`；`loadCurrentEntry` 由 `first_key_[0..overlapLen) + rest_key` 还原完整键；`seekToKey` 二分比较采用分段直比（先比前缀段、再比后缀段），搜索过程零额外堆分配。
+
+### 测试与审查
+
+- 更新 `test/block/day3_block_test.cpp` 适配前缀压缩编码格式，新增 `"mini-LSM"` / `"mini-something"` 共享前缀往返校验及非法 `overlapLen` 解码拒绝用例。
+- 新增 `test/bloom/day7_bloom_test.cpp`、`day7_bloom_raii_check.cpp` 与 `run_day7_bloom.sh`，接入 `CMakeLists.txt`、`format_check.cmake`、`raii_check.cmake` 与 `.clang-tidy`，覆盖 5 项测试：
+  1. `task1 bloom filter`：100 键 0 假阴性、900 缺席键低假阳性、编解码一致与非法参数拦截。
+  2. `task2 sst bloom decode`：多块 SST 写盘重开后 Bloom 完全一致，截断/越界偏移拒绝。
+  3. `task2 get path bloom skipping`：10 张范围完全重叠的 L0 SST（全部通过 `keyWithin`），所有存在键 100% 命中，50 次缺席点查累计块未命中由 500 降至 `< 40`。
+  4. `task2 concurrent get with bloom`：并发写入、刷盘与命中/缺席点查（读线程加 `yield` 避免 Valgrind 单核调度下写线程饥饿）。
+  5. `task3 block key compression`：100 条 `key_0000000000` 样式键值在 `block_size = 128` 下从 34 块压缩至 `<= 25` 块，并验证全量扫描与含短前缀/间隙键的二分查找完全正确。
+- **全部审查通过**：
+  - `./test/bloom/run_day7_bloom.sh`：`format-check`、`raii-check`（8 模块）、ASan/UBSan、Valgrind Memcheck（0 errors / 0 leaks）、TSan 全部通过。
+  - `cmake --build build --target modular-test`：全仓库 8 个模块（Day 1 ~ Day 7 + BlockCache）ASan/UBSan 与 Valgrind Memcheck 100% 通过。

@@ -5,6 +5,7 @@
 #pragma once
 
 #include "sst/blockCache.h"
+#include "sst/bloom.h"
 
 #include <cstdint>
 #include <fstream>
@@ -103,9 +104,16 @@ class SSTable {
     // 文件总字节数。
     uint64_t fileSize() const noexcept;
 
+    // 整张表对应的布隆过滤器（打开时常驻内存）。
+    const Bloom& bloom() const noexcept;
+
+    // 点查过滤：返回 false 表示键一定不在该 SST 中。
+    bool mayContain(std::span<const uint8_t> key) const noexcept;
+    bool mayContainHash(uint32_t keyHash) const noexcept;
+
   private:
     SSTable(FileObject file, std::vector<SSTableMeta> meta, uint32_t metaOffset, uint32_t id,
-            std::shared_ptr<BlockCache> blockCache);
+            std::shared_ptr<BlockCache> blockCache, Bloom bloom);
 
     // 只读文件。数据块从这里按偏移读取。
     FileObject file_;
@@ -121,4 +129,7 @@ class SSTable {
 
     // 为空表示每次读块都直接解码。
     std::shared_ptr<BlockCache> block_cache_;
+
+    // 打开时解码常驻内存的布隆过滤器。
+    Bloom bloom_;
 };

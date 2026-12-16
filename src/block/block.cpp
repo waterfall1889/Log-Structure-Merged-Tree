@@ -12,19 +12,30 @@ uint16_t readU16(const std::vector<uint8_t>& data, std::size_t position) {
     return static_cast<uint16_t>((static_cast<uint16_t>(data[position]) << 8) | data[position + 1]);
 }
 
-void checkEntry(const std::vector<uint8_t>& data, std::size_t begin, std::size_t end) {
-    if (end < begin + 4 || end > data.size()) {
+std::size_t checkEntry(const std::vector<uint8_t>& data, std::size_t begin, std::size_t end,
+                       bool isFirst, std::size_t firstKeyLen) {
+    if (end < begin + 6 || end > data.size()) {
         throw std::invalid_argument("block entry is truncated");
     }
-    const uint16_t keyLength = readU16(data, begin);
-    if (keyLength == 0 || begin + 4 + keyLength > end) {
+    const uint16_t overlapLen = readU16(data, begin);
+    const uint16_t restKeyLen = readU16(data, begin + 2);
+    if (isFirst) {
+        if (overlapLen != 0 || restKeyLen == 0) {
+            throw std::invalid_argument("block first key has invalid prefix length");
+        }
+    } else if (overlapLen > firstKeyLen ||
+               (static_cast<std::size_t>(overlapLen) + restKeyLen) == 0) {
+        throw std::invalid_argument("block key overlap is invalid");
+    }
+    if (begin + 6 + static_cast<std::size_t>(restKeyLen) > end) {
         throw std::invalid_argument("block key length exceeds the entry");
     }
-    const std::size_t valueLengthPosition = begin + 2 + keyLength;
+    const std::size_t valueLengthPosition = begin + 4 + restKeyLen;
     const uint16_t valueLength = readU16(data, valueLengthPosition);
     if (valueLengthPosition + 2 + valueLength != end) {
         throw std::invalid_argument("block value length exceeds the entry");
     }
+    return isFirst ? restKeyLen : firstKeyLen;
 }
 
 } // namespace
@@ -48,7 +59,7 @@ std::vector<uint8_t> Block::encode() const {
     std::vector<uint8_t> encodeResult;
     encodeResult.reserve(data_.size() + offset_.size() * 2 + 2);
 
-    // this->data_存放的是已经转化后的数据，格式是key_length-key-value_length-value循环
+    // this->data_存放的是前缀压缩后的条目：key_overlap_len-rest_key_len-rest_key-value_len-value
     // this->offset_存放的是offset
     // 采用大端法
     encodeResult.insert(encodeResult.end(), data_.begin(), data_.end());
@@ -96,9 +107,11 @@ Block Block::decode(const std::vector<uint8_t>& data) {
     if (block.offset_.front() != 0) {
         throw std::invalid_argument("block offset does not start at zero");
     }
+    std::size_t firstKeyLen = 0;
     for (std::size_t index = 0; index < entryCount; ++index) {
         const std::size_t entryEnd = index + 1 == entryCount ? dataSize : block.offset_[index + 1];
-        checkEntry(block.data_, block.offset_[index], entryEnd);
+        firstKeyLen =
+            checkEntry(block.data_, block.offset_[index], entryEnd, index == 0, firstKeyLen);
     }
     return block;
 }

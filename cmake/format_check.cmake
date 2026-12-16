@@ -35,6 +35,8 @@ set(FORMAT_FILES
     ${SOURCE_DIR}/src/block/blockIterator.cpp
     ${SOURCE_DIR}/src/sst/blockCache.h
     ${SOURCE_DIR}/src/sst/blockCache.cpp
+    ${SOURCE_DIR}/src/sst/bloom.h
+    ${SOURCE_DIR}/src/sst/bloom.cpp
     ${SOURCE_DIR}/src/sst/sst.h
     ${SOURCE_DIR}/src/sst/sst.cpp
     ${SOURCE_DIR}/src/sst/sstBuilder.h
@@ -55,6 +57,8 @@ set(FORMAT_FILES
     ${SOURCE_DIR}/test/read_path/day5_read_path_raii_check.cpp
     ${SOURCE_DIR}/test/write_path/day6_write_path_test.cpp
     ${SOURCE_DIR}/test/write_path/day6_write_path_raii_check.cpp
+    ${SOURCE_DIR}/test/bloom/day7_bloom_test.cpp
+    ${SOURCE_DIR}/test/bloom/day7_bloom_raii_check.cpp
 )
 
 execute_process(

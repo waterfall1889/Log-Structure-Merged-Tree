@@ -1,5 +1,6 @@
 #include "block/blockBuilder.h"
 
+#include <algorithm>
 #include <limits>
 #include <stdexcept>
 #include <utility>
@@ -9,6 +10,16 @@ namespace {
 void appendU16(std::vector<uint8_t>& data, uint16_t value) {
     data.push_back(static_cast<uint8_t>(value >> 8));
     data.push_back(static_cast<uint8_t>(value & 0xff));
+}
+
+std::size_t computeOverlap(const std::vector<uint8_t>& firstKey,
+                           const std::vector<uint8_t>& key) noexcept {
+    const std::size_t limit = std::min(firstKey.size(), key.size());
+    std::size_t overlap = 0;
+    while (overlap < limit && firstKey[overlap] == key[overlap]) {
+        ++overlap;
+    }
+    return overlap;
 }
 
 } // namespace
@@ -27,7 +38,9 @@ bool BlockBuilder::add(const std::vector<uint8_t>& key, const std::vector<uint8_
         return false;
     }
 
-    const std::size_t entrySize = 2 + key.size() + 2 + value.size();
+    const std::size_t overlap = offset_.empty() ? 0 : computeOverlap(first_key_, key);
+    const std::size_t restKeyLen = key.size() - overlap;
+    const std::size_t entrySize = 2 + 2 + restKeyLen + 2 + value.size();
     if (!offset_.empty()) {
         const std::size_t currentSize = estimatedSize();
         // 限制的是新条目的起始偏移，不是数据区写完后的总长度。
@@ -38,10 +51,14 @@ bool BlockBuilder::add(const std::vector<uint8_t>& key, const std::vector<uint8_
     }
 
     offset_.push_back(static_cast<uint16_t>(data_.size()));
-    appendU16(data_, static_cast<uint16_t>(key.size()));
-    data_.insert(data_.end(), key.begin(), key.end());
+    appendU16(data_, static_cast<uint16_t>(overlap));
+    appendU16(data_, static_cast<uint16_t>(restKeyLen));
+    data_.insert(data_.end(), key.begin() + static_cast<std::ptrdiff_t>(overlap), key.end());
     appendU16(data_, static_cast<uint16_t>(value.size()));
     data_.insert(data_.end(), value.begin(), value.end());
+    if (first_key_.empty()) {
+        first_key_ = key;
+    }
     last_key_ = key;
     return true;
 }
@@ -62,6 +79,7 @@ Block BlockBuilder::build() {
     std::vector<uint16_t> offset = std::move(offset_);
     data_.clear();
     offset_.clear();
+    first_key_.clear();
     last_key_.clear();
     return Block(std::move(data), std::move(offset));
 }

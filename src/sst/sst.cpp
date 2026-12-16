@@ -106,23 +106,35 @@ uint64_t FileObject::size() const noexcept {
 }
 
 SSTable::SSTable(FileObject file, std::vector<SSTableMeta> meta, uint32_t metaOffset, uint32_t id,
-                 std::shared_ptr<BlockCache> blockCache)
+                 std::shared_ptr<BlockCache> blockCache, Bloom bloom)
     : file_(std::move(file)), meta_data_(std::move(meta)), meta_data_block_offset_(metaOffset),
-      sst_id_(id), block_cache_(std::move(blockCache)) {}
+      sst_id_(id), block_cache_(std::move(blockCache)), bloom_(std::move(bloom)) {}
 
 SSTable SSTable::open(const std::string& path, uint32_t id,
                       std::shared_ptr<BlockCache> blockCache) {
     FileObject file = FileObject::open(path);
-    if (file.size() < 4) {
+    if (file.size() < 8) {
         throw std::invalid_argument("sst file is truncated");
     }
-    const std::vector<uint8_t> tail = file.read(file.size() - 4, 4);
-    std::size_t tailPosition = 0;
-    const uint32_t metaOffset = sstReadU32(tail, tailPosition);
-    if (static_cast<uint64_t>(metaOffset) > file.size() - 4) {
+    const std::vector<uint8_t> bloomTail = file.read(file.size() - 4, 4);
+    std::size_t bloomTailPos = 0;
+    const uint32_t bloomOffset = sstReadU32(bloomTail, bloomTailPos);
+    if (static_cast<uint64_t>(bloomOffset) < 4 ||
+        static_cast<uint64_t>(bloomOffset) > file.size() - 4) {
+        throw std::invalid_argument("sst bloom filter offset is out of range");
+    }
+    const auto bloomLength = static_cast<std::size_t>(file.size() - 4 - bloomOffset);
+    const std::vector<uint8_t> bloomBytes = file.read(bloomOffset, bloomLength);
+    Bloom bloom = Bloom::decode(bloomBytes);
+
+    const std::vector<uint8_t> metaTail = file.read(static_cast<uint64_t>(bloomOffset) - 4, 4);
+    std::size_t metaTailPos = 0;
+    const uint32_t metaOffset = sstReadU32(metaTail, metaTailPos);
+    if (static_cast<uint64_t>(metaOffset) > static_cast<uint64_t>(bloomOffset) - 4) {
         throw std::invalid_argument("sst metadata offset is out of range");
     }
-    const auto metaLength = static_cast<std::size_t>(file.size() - 4 - metaOffset);
+    const auto metaLength =
+        static_cast<std::size_t>(static_cast<uint64_t>(bloomOffset) - 4 - metaOffset);
     const std::vector<uint8_t> metaBytes = file.read(metaOffset, metaLength);
     std::vector<SSTableMeta> metas = decode(metaBytes);
     if (metas.empty() || metas.front().offset != 0) {
@@ -135,7 +147,8 @@ SSTable SSTable::open(const std::string& path, uint32_t id,
             throw std::invalid_argument("sst block offset exceeds the data section");
         }
     }
-    return SSTable(std::move(file), std::move(metas), metaOffset, id, std::move(blockCache));
+    return SSTable(std::move(file), std::move(metas), metaOffset, id, std::move(blockCache),
+                   std::move(bloom));
 }
 
 std::vector<uint8_t> SSTable::encode(const std::vector<SSTableMeta>& metas) {
@@ -253,4 +266,16 @@ uint32_t SSTable::sstId() const noexcept {
 
 uint64_t SSTable::fileSize() const noexcept {
     return file_.size();
+}
+
+const Bloom& SSTable::bloom() const noexcept {
+    return bloom_;
+}
+
+bool SSTable::mayContain(std::span<const uint8_t> key) const noexcept {
+    return bloom_.mayContain(Bloom::hashKey(key));
+}
+
+bool SSTable::mayContainHash(uint32_t keyHash) const noexcept {
+    return bloom_.mayContain(keyHash);
 }

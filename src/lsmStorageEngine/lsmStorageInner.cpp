@@ -3,6 +3,7 @@
 #include "lsmStorageEngine/lsmStorageInner.h"
 
 #include "common/bytes.h"
+#include "sst/bloom.h"
 #include "sst/sst.h"
 #include "sst/sstBuilder.h"
 #include "sst/sstIterator.h"
@@ -233,6 +234,7 @@ std::optional<std::vector<uint8_t>> LsmStorageInner::get(std::span<const uint8_t
             return found;
         }
     }
+    const uint32_t keyHash = Bloom::hashKey(key);
     for (const uint32_t sstId : snapshot->l0_sstables) {
         const auto found = snapshot->sstables.find(sstId);
         if (found == snapshot->sstables.end() || !found->second) {
@@ -240,6 +242,9 @@ std::optional<std::vector<uint8_t>> LsmStorageInner::get(std::span<const uint8_t
         }
         const std::shared_ptr<const SSTable>& table = found->second;
         if (!keyWithin(key, table->firstKey(), table->lastKey())) {
+            continue;
+        }
+        if (!table->mayContainHash(keyHash)) {
             continue;
         }
         const auto iter = SSTableIterator::createAndSeekToKey(table, key);

@@ -32,6 +32,7 @@ class BlockBuilder {
     std::size_t target_size_;
     std::vector<uint8_t> data_;
     std::vector<uint16_t> offset_;
+    std::vector<uint8_t> first_key_;
     std::vector<uint8_t> last_key_;
 
     // 数据区字节数 + 每个偏移 2 字节 + 结尾条目数 2 字节。

@@ -51,6 +51,9 @@ class BlockIterator {
     // 当前遍历到的索引（当前 Entry 在 Offset 数组中的下标。）
     std::size_t index_;
 
+    // 当前块的第一条完整键，用于前缀解压还原其他条目的键。
+    std::vector<uint8_t> first_key_;
+
     // 当前键的副本。块尾或找不到下界时为空。
     std::vector<uint8_t> key_;
 

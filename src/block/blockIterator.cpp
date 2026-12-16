@@ -6,15 +6,48 @@
 #include <algorithm>
 #include <cstddef>
 #include <cstdint>
+#include <span>
 #include <stdexcept>
 #include <vector>
-#include <span>
+
+namespace {
+
+uint16_t readBlockU16(const std::vector<uint8_t>& data, std::size_t position) noexcept {
+    return static_cast<uint16_t>((static_cast<uint16_t>(data[position]) << 8U) |
+                                 data[position + 1]);
+}
+
+bool compressedKeyLess(const std::vector<uint8_t>& firstKey, std::size_t overlapLen,
+                       std::span<const uint8_t> restKey, std::span<const uint8_t> target) noexcept {
+    const std::size_t prefixCmpLen = std::min(overlapLen, target.size());
+    for (std::size_t i = 0; i < prefixCmpLen; ++i) {
+        if (firstKey[i] != target[i]) {
+            return firstKey[i] < target[i];
+        }
+    }
+    if (target.size() < overlapLen) {
+        return false;
+    }
+    const std::span<const uint8_t> targetRest = target.subspan(overlapLen);
+    return std::lexicographical_compare(restKey.begin(), restKey.end(), targetRest.begin(),
+                                        targetRest.end());
+}
+
+} // namespace
 
 // 构造函数: 自动定位到第一个 Entry
 BlockIterator::BlockIterator(const Block* block)
-    : block_(block), index_(0), key_(), value_start_(0), value_end_(0) {
+    : block_(block), index_(0), first_key_(), key_(), value_start_(0), value_end_(0) {
     if (block_ == nullptr) {
         throw std::invalid_argument("BlockIterator: null block");
+    }
+
+    if (!block_->offset_.empty()) {
+        const std::size_t firstStart = block_->offset_.front();
+        const uint16_t restLen = readBlockU16(block_->data_, firstStart + 2);
+        const std::size_t keyStart = firstStart + 4;
+        first_key_.assign(block_->data_.begin() + static_cast<std::ptrdiff_t>(keyStart),
+                          block_->data_.begin() + static_cast<std::ptrdiff_t>(keyStart + restLen));
     }
 
     seekToFirst();
@@ -113,14 +146,11 @@ void BlockIterator::seekToKey(std::span<const uint8_t> key) {
     while (left < right) {
         const std::size_t mid = left + (right - left) / 2;
         const std::size_t entryStart = this->block_->offset_[mid];
-        const uint16_t keyLength =
-            static_cast<uint16_t>((static_cast<uint16_t>(this->block_->data_[entryStart]) << 8) |
-                                  this->block_->data_[entryStart + 1]);
-        const std::size_t keyStart = entryStart + 2;
-        const auto entryKey = this->block_->data_.begin() + static_cast<std::ptrdiff_t>(keyStart);
-        const bool entryIsLess = std::lexicographical_compare(
-            entryKey, entryKey + static_cast<std::ptrdiff_t>(keyLength), key.begin(), key.end());
-        if (entryIsLess) {
+        const uint16_t overlapLen = readBlockU16(this->block_->data_, entryStart);
+        const uint16_t restKeyLen = readBlockU16(this->block_->data_, entryStart + 2);
+        const std::span<const uint8_t> restKey(this->block_->data_.data() + entryStart + 4,
+                                               restKeyLen);
+        if (compressedKeyLess(this->first_key_, overlapLen, restKey, key)) {
             left = mid + 1;
         } else {
             right = mid;
@@ -143,18 +173,20 @@ void BlockIterator::seekToKey(std::span<const uint8_t> key) {
 
 void BlockIterator::loadCurrentEntry() {
     const std::size_t entryStart = this->block_->offset_[this->index_];
-    const uint16_t keyLength =
-        static_cast<uint16_t>((static_cast<uint16_t>(this->block_->data_[entryStart]) << 8) |
-                              this->block_->data_[entryStart + 1]);
-    const std::size_t keyStart = entryStart + 2;
-    this->key_.assign(this->block_->data_.begin() + static_cast<std::ptrdiff_t>(keyStart),
-                      this->block_->data_.begin() +
-                          static_cast<std::ptrdiff_t>(keyStart + keyLength));
+    const uint16_t overlapLen = readBlockU16(this->block_->data_, entryStart);
+    const uint16_t restKeyLen = readBlockU16(this->block_->data_, entryStart + 2);
+    const std::size_t restKeyStart = entryStart + 4;
 
-    const std::size_t valueLengthPosition = keyStart + keyLength;
-    const uint16_t valueLength = static_cast<uint16_t>(
-        (static_cast<uint16_t>(this->block_->data_[valueLengthPosition]) << 8) |
-        this->block_->data_[valueLengthPosition + 1]);
+    this->key_.clear();
+    this->key_.reserve(static_cast<std::size_t>(overlapLen) + restKeyLen);
+    this->key_.insert(this->key_.end(), this->first_key_.begin(),
+                      this->first_key_.begin() + static_cast<std::ptrdiff_t>(overlapLen));
+    this->key_.insert(
+        this->key_.end(), this->block_->data_.begin() + static_cast<std::ptrdiff_t>(restKeyStart),
+        this->block_->data_.begin() + static_cast<std::ptrdiff_t>(restKeyStart + restKeyLen));
+
+    const std::size_t valueLengthPosition = restKeyStart + restKeyLen;
+    const uint16_t valueLength = readBlockU16(this->block_->data_, valueLengthPosition);
     this->value_start_ = valueLengthPosition + 2;
     this->value_end_ = this->value_start_ + valueLength;
 }

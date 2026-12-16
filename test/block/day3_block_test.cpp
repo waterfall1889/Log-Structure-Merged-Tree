@@ -67,12 +67,12 @@ void testEncodeRoundTrip() {
     Block block = builder.build();
     CHECK(builder.isEmpty());
     CHECK(block.getEntryNum() == 2);
-    CHECK(block.data_size() == 13);
+    CHECK(block.data_size() == 17);
 
     const std::vector<uint8_t> encoded = block.encode();
-    const std::vector<uint8_t> expected = {0x00, 0x02, 'a',  'b',  0x00, 0x01, 'z',
-                                           0x00, 0x02, 'c',  'd',  0x00, 0x00, 0x00,
-                                           0x00, 0x00, 0x07, 0x00, 0x02};
+    const std::vector<uint8_t> expected = {0x00, 0x00, 0x00, 0x02, 'a',  'b',  0x00, 0x01,
+                                           'z',  0x00, 0x00, 0x00, 0x02, 'c',  'd',  0x00,
+                                           0x00, 0x00, 0x00, 0x00, 0x09, 0x00, 0x02};
     CHECK(encoded == expected);
 
     const Block decoded = Block::decode(encoded);
@@ -85,6 +85,20 @@ void testEncodeRoundTrip() {
     CHECK(rows[0].second == bytes("z"));
     CHECK(rows[1].first == bytes("cd"));
     CHECK(rows[1].second.empty());
+
+    // Shared prefix round-trip: "mini-LSM" and "mini-something" share 5-byte prefix "mini-".
+    BlockBuilder prefixBuilder(4096);
+    CHECK(prefixBuilder.add(bytes("mini-LSM"), bytes("1")));
+    CHECK(prefixBuilder.add(bytes("mini-something"), bytes("2")));
+    const Block prefixBlock = prefixBuilder.build();
+    CHECK(prefixBlock.data_size() == 31);
+    const Block prefixDecoded = Block::decode(prefixBlock.encode());
+    const Rows prefixRows = scan(prefixDecoded);
+    CHECK(prefixRows.size() == 2);
+    CHECK(prefixRows[0].first == bytes("mini-LSM"));
+    CHECK(prefixRows[0].second == bytes("1"));
+    CHECK(prefixRows[1].first == bytes("mini-something"));
+    CHECK(prefixRows[1].second == bytes("2"));
 }
 
 void testBuilderRejectsAndKeepsEntries() {
@@ -140,6 +154,15 @@ void testDecodeRejects() {
     });
     expectThrow<std::invalid_argument>(
         [] { (void)Block::decode({0x00, 0x00, 0x01, 0x61, 0x00, 0x00, 0x00, 0x01, 0x00, 0x01}); });
+    // First key has non-zero overlap length.
+    expectThrow<std::invalid_argument>([] {
+        (void)Block::decode({0x00, 0x01, 0x00, 0x01, 'a', 0x00, 0x00, 0x00, 0x00, 0x00, 0x01});
+    });
+    // Second key overlap length exceeds first key length.
+    expectThrow<std::invalid_argument>([] {
+        (void)Block::decode({0x00, 0x00, 0x00, 0x01, 'a',  0x00, 0x00, 0x00, 0x02, 0x00,
+                             0x01, 'b',  0x00, 0x00, 0x00, 0x00, 0x00, 0x07, 0x00, 0x02});
+    });
 }
 
 void testIteratorSeek() {
