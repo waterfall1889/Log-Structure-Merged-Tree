@@ -159,7 +159,7 @@ body {
   padding-top: var(--topbar-height);
 }
 
-/* Left Sidebar with 3-Level TOC */
+/* Left Sidebar with 4-Level TOC */
 .sidebar {
   position: fixed;
   top: var(--topbar-height);
@@ -241,7 +241,7 @@ body {
   padding: 0;
 }
 
-/* 3-level nested hierarchy */
+/* 4-level nested hierarchy */
 .toc-list.toc-level-2 {
   margin-left: 12px;
   padding-left: 10px;
@@ -252,6 +252,12 @@ body {
   margin-left: 12px;
   padding-left: 10px;
   border-left: 1px dashed var(--border);
+}
+
+.toc-list.toc-level-4 {
+  margin-left: 10px;
+  padding-left: 8px;
+  border-left: 1px dotted var(--border);
 }
 
 .toc-item {
@@ -334,6 +340,11 @@ body {
   font-weight: 400;
 }
 
+.toc-item.level-4 > .toc-row > .toc-link {
+  font-size: 12px;
+  font-weight: 400;
+}
+
 .toc-row.is-active {
   background: var(--accent-soft);
 }
@@ -411,7 +422,8 @@ body {
 
 .markdown-body h1:hover .heading-anchor,
 .markdown-body h2:hover .heading-anchor,
-.markdown-body h3:hover .heading-anchor {
+.markdown-body h3:hover .heading-anchor,
+.markdown-body h4:hover .heading-anchor {
   opacity: 0.75;
 }
 

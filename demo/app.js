@@ -127,7 +127,7 @@
       li.appendChild(row);
 
       if (node.children.length > 0) {
-        li.appendChild(renderTocList(node.children, Math.min(depth + 1, 3)));
+        li.appendChild(renderTocList(node.children, Math.min(depth + 1, 4)));
       }
 
       ul.appendChild(li);
@@ -137,7 +137,7 @@
   }
 
   function setupToc(container) {
-    const headingEls = Array.from(container.querySelectorAll("h1, h2, h3"));
+    const headingEls = Array.from(container.querySelectorAll("h1, h2, h3, h4"));
     const usedIds = new Set();
 
     const flatHeadings = headingEls.map(function (el) {
@@ -160,7 +160,7 @@
     if (flatHeadings.length === 0) {
       const empty = document.createElement("div");
       empty.className = "toc-empty";
-      empty.textContent = "暂无目录（请在 content.md 中使用 # / ## / ### 标题）";
+      empty.textContent = "暂无目录（请在 content.md 中使用 # / ## / ### / #### 标题）";
       tocNav.appendChild(empty);
       return;
     }
