@@ -586,6 +586,15 @@ body {
   color: var(--hljs-type);
 }
 
+/* KaTeX Math Blocks */
+.markdown-body .math-display {
+  margin: 18px 0;
+  padding: 4px 0;
+  overflow-x: auto;
+  overflow-y: hidden;
+  text-align: center;
+}
+
 /* Error Notice Box */
 .error-card {
   padding: 20px 22px;

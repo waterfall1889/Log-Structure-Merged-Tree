@@ -299,6 +299,183 @@
     });
   }
 
+  function protectMath(rawMd) {
+    const md = rawMd.replace(/\r\n?/g, "\n");
+    const mathItems = [];
+    let out = "";
+    let i = 0;
+    const len = md.length;
+
+    while (i < len) {
+      // Skip fenced code blocks (``` or ~~~ at line start)
+      if (i === 0 || md[i - 1] === "\n") {
+        const lineEnd = md.indexOf("\n", i);
+        const line = lineEnd === -1 ? md.slice(i) : md.slice(i, lineEnd);
+        const fenceMatch = line.match(/^[ ]{0,3}(`{3,}|~{3,})/);
+        if (fenceMatch) {
+          const fenceChar = fenceMatch[1][0];
+          const fenceLen = fenceMatch[1].length;
+          const closeRe = new RegExp("^[ ]{0,3}" + fenceChar + "{" + fenceLen + ",}[ \\t]*$");
+          let pos = lineEnd === -1 ? len : lineEnd + 1;
+          while (pos < len) {
+            const nextEnd = md.indexOf("\n", pos);
+            const nextLine = nextEnd === -1 ? md.slice(pos) : md.slice(pos, nextEnd);
+            pos = nextEnd === -1 ? len : nextEnd + 1;
+            if (closeRe.test(nextLine)) {
+              break;
+            }
+          }
+          out += md.slice(i, pos);
+          i = pos;
+          continue;
+        }
+      }
+
+      // Skip inline code spans
+      if (md[i] === "`") {
+        let ticks = 0;
+        while (i + ticks < len && md[i + ticks] === "`") {
+          ticks += 1;
+        }
+        let j = i + ticks;
+        let found = -1;
+        while (j < len) {
+          if (md[j] === "`") {
+            let run = 0;
+            while (j + run < len && md[j + run] === "`") {
+              run += 1;
+            }
+            if (run === ticks) {
+              found = j + run;
+              break;
+            }
+            j += run;
+          } else {
+            j += 1;
+          }
+        }
+        if (found !== -1) {
+          out += md.slice(i, found);
+          i = found;
+        } else {
+          out += md.slice(i, i + ticks);
+          i += ticks;
+        }
+        continue;
+      }
+
+      // Preserve escaped dollar signs
+      if (md[i] === "\\" && i + 1 < len && md[i + 1] === "$") {
+        out += "\\$";
+        i += 2;
+        continue;
+      }
+
+      // Display math: $$ ... $$
+      if (md[i] === "$" && i + 1 < len && md[i + 1] === "$") {
+        let close = i + 2;
+        let found = -1;
+        while (close + 1 < len) {
+          if (md[close] === "\\" && close + 1 < len) {
+            close += 2;
+            continue;
+          }
+          if (md[close] === "$" && md[close + 1] === "$") {
+            found = close;
+            break;
+          }
+          close += 1;
+        }
+        if (found !== -1) {
+          const tex = md.slice(i + 2, found).trim();
+          if (tex.length > 0) {
+            const idx = mathItems.length;
+            mathItems.push({ display: true, tex: tex });
+            out += '\n\n<div class="math-display" data-math-idx="' + idx + '"></div>\n\n';
+            i = found + 2;
+            continue;
+          }
+        }
+      }
+
+      // Inline math: $ ... $ (single line, non-space boundary)
+      if (md[i] === "$" && i + 1 < len && !/[\s$]/.test(md[i + 1])) {
+        let close = i + 1;
+        let found = -1;
+        while (close < len && md[close] !== "\n") {
+          if (md[close] === "\\" && close + 1 < len) {
+            close += 2;
+            continue;
+          }
+          if (md[close] === "$") {
+            if (!/\s/.test(md[close - 1]) && md[close + 1] !== "$") {
+              found = close;
+              break;
+            }
+          }
+          close += 1;
+        }
+        if (found !== -1 && found > i + 1) {
+          const tex = md.slice(i + 1, found);
+          const idx = mathItems.length;
+          mathItems.push({ display: false, tex: tex });
+          out += '<span class="math-inline" data-math-idx="' + idx + '"></span>';
+          i = found + 1;
+          continue;
+        }
+      }
+
+      out += md[i];
+      i += 1;
+    }
+
+    return { markdown: out, mathItems: mathItems };
+  }
+
+  function renderMathIfNeeded(container, mathItems) {
+    if (!mathItems || mathItems.length === 0) {
+      return;
+    }
+    // Fill raw TeX as immediate fallback in case CDN is unavailable
+    container.querySelectorAll("[data-math-idx]").forEach(function (el) {
+      const item = mathItems[Number(el.dataset.mathIdx)];
+      if (item) {
+        el.textContent = item.display ? "$$ " + item.tex + " $$" : "$" + item.tex + "$";
+      }
+    });
+
+    function renderAll() {
+      if (!window.katex) {
+        return;
+      }
+      container.querySelectorAll("[data-math-idx]").forEach(function (el) {
+        const item = mathItems[Number(el.dataset.mathIdx)];
+        if (!item) {
+          return;
+        }
+        window.katex.render(item.tex, el, {
+          displayMode: item.display,
+          throwOnError: false,
+        });
+      });
+    }
+
+    if (window.katex) {
+      renderAll();
+      return;
+    }
+
+    const link = document.createElement("link");
+    link.rel = "stylesheet";
+    link.href = "./vendor/katex/katex.min.css";
+    document.head.appendChild(link);
+
+    const script = document.createElement("script");
+    script.src = "./vendor/katex/katex.min.js";
+    script.onload = renderAll;
+    document.head.appendChild(script);
+  }
+
   function renderMermaidIfNeeded(container) {
     const blocks = container.querySelectorAll("pre > code.language-mermaid");
     if (blocks.length === 0) {
@@ -347,14 +524,18 @@
         throw new Error("HTTP " + response.status);
       }
       const md = await response.text();
+      let mathItems = [];
       if (window.marked) {
+        const extracted = protectMath(md);
+        mathItems = extracted.mathItems;
         window.marked.setOptions({ gfm: true, breaks: false });
-        markdownBody.innerHTML = window.marked.parse(md);
+        markdownBody.innerHTML = window.marked.parse(extracted.markdown);
       } else {
         markdownBody.textContent = md;
       }
       setupToc(markdownBody);
       enhanceCodeBlocks(markdownBody);
+      renderMathIfNeeded(markdownBody, mathItems);
       renderMermaidIfNeeded(markdownBody);
     } catch (err) {
       showLoadError(err);
